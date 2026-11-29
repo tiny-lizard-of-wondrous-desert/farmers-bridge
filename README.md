@@ -6,28 +6,18 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 ## To-dos for "Ready"
 
 ### First considerations fixes
-
-Implemented in the online Streamlit interface:
-
-- [x] "Trick complete" popup formats J/Q/K/A as letters and uses compact rank/suit notation.
-- [x] Players click an enabled card in their hand to play it. Illegal cards are disabled; the dropdown has been removed.
-- [x] Current-trick cards are shown in the same player table as bids and tricks.
-- [x] Trump is displayed as a card face or compact rank/suit label.
-- [x] The round/direction heading appears below the panel resize control.
-- [x] Round-by-round scores show each player's bid, tricks won, points earned and cumulative score.
-- [x] A card-face preference checkbox controls the hand display; narrow panels automatically use compact notation.
-- [x] The game mat uses four visually separated player-table groups: Player; Cumulative score/Bid/Tricks; Current card/markers; Last-trick card/markers.
+New Fixes:
+- Colors show a description, not just the hexcode (roygbiv is fine, but "light x" or a more specific color is better)
+- Mobile should default to game mat or hand, but they should be checkboxes so you can choose to see both at the same time
+- Card selection is not displaying the card correctly - fix.
+- Also for card selection, make there be a "submit card button" once a card is picked so cards can be swapped between each round
+- And still show the cards you aren't allowed to play grey-ed out during selection (already implemented, just make sure to keep)
 
 ### Next
 
-Implemented where compatible with the current split-screen layout:
-
-- [x] Add the current trick's cards directly to the player table, with a "LEAD" marker and current winning-trick marker.
-- [x] Keep the previous trick visible while the next trick is in progress; all completed tricks remain available in the history expander.
-- [x] On detected mobile browsers, replace the side-by-side layout with a Hand / Game Mat switch, keeping round, current-turn and score summaries above it.
-- [x] Add a "Card played" column and highlight the player currently winning the trick. The played card stays in that player's row until the trick resolves.
 - [x] Highlight the current player independently of the leader: next bidder during bidding, next player during card play.
-- [x] Keep bid correction controls above the hand/table rather than embedding them in the player rows, so they remain usable on narrow screens.
+- When game glitches on a device mid game, it can't currently be reach through streamlit - suggest a "reconnect to lobby as player x" method to fix this if only 1-2 players disconnect
+
 
 ### Possible considerations (reviewed)
 
