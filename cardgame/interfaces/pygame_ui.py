@@ -15,6 +15,8 @@ except ImportError as exc:  # Import only when this optional interface is select
 
 WIDTH, HEIGHT = 1100, 760
 BG, WHITE = (24, 92, 67), (245, 245, 235)
+WARNING_DURATION_MS = 30_000
+WARNING_BG, WARNING_BORDER, WARNING_TEXT = (255, 240, 205), (180, 110, 20), (70, 45, 10)
 
 
 class WindowClosed(Exception):
@@ -34,7 +36,7 @@ class PygamePrompts:
         return self.table.yes_no(message)
 
     def message(self, message: str) -> None:
-        self.table.wait_for_enter(message)
+        self.table.show_warning(message)
 
 
 class PygameTable:
@@ -142,6 +144,49 @@ class PygameTable:
         if not center:
             rect.topleft = (x, y)
         self.screen.blit(surface, rect)
+
+    def show_warning(self, message: str, duration_ms: int = WARNING_DURATION_MS) -> None:
+        """Keep workflow warnings visible for a readable, non-zero duration."""
+        started_at = pygame.time.get_ticks()
+        message = str(message)
+        words = message.split()
+        lines: list[str] = []
+        current_line = ""
+        max_width = WIDTH - 140
+        for word in words:
+            candidate = f"{current_line} {word}".strip()
+            if current_line and self.small.size(candidate)[0] > max_width:
+                lines.append(current_line)
+                current_line = word
+            else:
+                current_line = candidate
+        if current_line:
+            lines.append(current_line)
+
+        line_height = self.small.get_linesize() + 8
+        panel_height = max(110, 72 + len(lines) * line_height)
+        panel = pygame.Rect(55, (HEIGHT - panel_height) // 2, WIDTH - 110, panel_height)
+
+        while pygame.time.get_ticks() - started_at < max(1, duration_ms):
+            for _event in self._events():
+                # Warnings are timed so players have a chance to read them;
+                # the window remains responsive while the warning is visible.
+                pass
+            self.screen.fill(BG)
+            pygame.draw.rect(self.screen, WARNING_BG, panel, border_radius=12)
+            pygame.draw.rect(self.screen, WARNING_BORDER, panel, width=3, border_radius=12)
+            self.text("PLEASE CHECK", WIDTH // 2, panel.top + 24, self.small, WARNING_BORDER, center=True)
+            for index, line in enumerate(lines):
+                self.text(
+                    line,
+                    WIDTH // 2,
+                    panel.top + 62 + index * line_height,
+                    self.small,
+                    WARNING_TEXT,
+                    center=True,
+                )
+            pygame.display.flip()
+            self.clock.tick(30)
 
     def wait_for_enter(self, title, subtitle="Press ENTER to continue"):
         while True:
