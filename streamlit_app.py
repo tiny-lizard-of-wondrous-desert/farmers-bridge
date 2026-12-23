@@ -285,8 +285,7 @@ def render_landing_page():
                 st.error("This room is for local play and cannot be joined from another device.")
             elif room and room.get("status") == "lobby":
                 existing = any(
-                    player["name"].casefold() == name_input.casefold()
-                    for player in room["players"]
+                    player["name"].casefold() == name_input.casefold() for player in room["players"]
                 )
                 try:
                     if existing:
@@ -338,7 +337,10 @@ def render_landing_page():
             if matching_player and store.authenticate(
                 reconnect_code, matching_player["name"], reconnect_pin
             ):
-                if room.get("game_mode", "online") != "online" and matching_player["name"] != room["players"][0]["name"]:
+                if (
+                    room.get("game_mode", "online") != "online"
+                    and matching_player["name"] != room["players"][0]["name"]
+                ):
                     st.error("Local games are controlled by the host on the shared computer.")
                 else:
                     st.session_state.update(
@@ -451,9 +453,13 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         bid_total = sum(int(value) for value in state["bids"].values())
         difference = bid_total - round_no
         if difference > 0:
-            st.info(f"Overcalled by {difference}: bids total {bid_total}, but {round_no} tricks are available.")
+            st.info(
+                f"Overcalled by {difference}: bids total {bid_total}, but {round_no} tricks are available."
+            )
         elif difference < 0:
-            st.info(f"Undercalled by {abs(difference)}: bids total {bid_total}, but {round_no} tricks are available.")
+            st.info(
+                f"Undercalled by {abs(difference)}: bids total {bid_total}, but {round_no} tricks are available."
+            )
         else:
             st.info("Exactly called: the bids total equals the number of available tricks.")
         correction_player = st.selectbox(
@@ -475,7 +481,11 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-        if st.button("All bids good — enter tricks", type="primary", key=f"confirm_local_bids_{code}_{round_index}"):
+        if st.button(
+            "All bids good — enter tricks",
+            type="primary",
+            key=f"confirm_local_bids_{code}_{round_index}",
+        ):
             try:
                 store.confirm_bids(code, name)
                 st.rerun()
@@ -524,7 +534,11 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-        if st.button("All trick counts good — score round", type="primary", key=f"finalize_local_round_{code}_{round_index}"):
+        if st.button(
+            "All trick counts good — score round",
+            type="primary",
+            key=f"finalize_local_round_{code}_{round_index}",
+        ):
             try:
                 store.finalize_round(code, name)
                 st.rerun()
@@ -592,9 +606,7 @@ def render_room(code: str, name: str):
                 used_colors = {
                     canonical_player_color(player.get("color")) for player in state["players"]
                 }
-                available_colors = [
-                    color for color in PLAYER_COLORS if color not in used_colors
-                ]
+                available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
                 with st.form(f"add_local_player_{code}"):
                     local_name_input = clean_player_name(st.text_input("Player username"))
                     local_color = st.selectbox(
@@ -730,7 +742,9 @@ def render_room(code: str, name: str):
         if mobile_client:
             mobile_hand_col, mobile_mat_col = st.columns(2)
             with mobile_hand_col:
-                show_hand_mobile = st.checkbox("Your hand", value=False, key=f"mobile_show_hand_{code}")
+                show_hand_mobile = st.checkbox(
+                    "Your hand", value=False, key=f"mobile_show_hand_{code}"
+                )
             with mobile_mat_col:
                 show_mat_mobile = st.checkbox("Game mat", value=True, key=f"mobile_show_mat_{code}")
             if show_hand_mobile and show_mat_mobile:
@@ -851,7 +865,9 @@ def render_room(code: str, name: str):
                         selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
                         action_col, clear_col = st.columns(2)
                         with action_col:
-                            submit_card = st.button("Submit card", type="primary", use_container_width=True)
+                            submit_card = st.button(
+                                "Submit card", type="primary", use_container_width=True
+                            )
                         with clear_col:
                             clear_card = st.button("Clear selection", use_container_width=True)
                         if clear_card:

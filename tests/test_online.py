@@ -222,9 +222,7 @@ def test_legacy_color_label_reserves_its_descriptive_color(tmp_path):
 
 def test_local_score_lobby_uses_reviewed_bids_and_tricks(tmp_path):
     store = OnlineRoomStore(tmp_path / "local-scores.sqlite3")
-    code, _ = store.create_room(
-        ["Host"], 1, 1, False, require_pins=False, game_mode="local_scores"
-    )
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False, game_mode="local_scores")
     store.join_lobby(code, "Guest", player_color="Ruby Red")
     store.start_game(code, "Host")
 
@@ -255,9 +253,7 @@ def test_local_score_lobby_uses_reviewed_bids_and_tricks(tmp_path):
 
 def test_local_score_mode_rejects_invalid_bid_and_trick_totals(tmp_path):
     store = OnlineRoomStore(tmp_path / "local-score-validation.sqlite3")
-    code, _ = store.create_room(
-        ["Host"], 1, 1, False, require_pins=False, game_mode="local_scores"
-    )
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False, game_mode="local_scores")
     store.join_lobby(code, "Guest", player_color="Ruby Red")
     store.start_game(code, "Host")
 
@@ -275,9 +271,7 @@ def test_local_pygame_lobby_requires_two_players_and_can_be_completed(tmp_path):
 
     database = tmp_path / "local-pygame.sqlite3"
     store = OnlineRoomStore(database)
-    code, _ = store.create_room(
-        ["Host"], 1, 1, False, require_pins=False, game_mode="local_pygame"
-    )
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False, game_mode="local_pygame")
     with pytest.raises(ValueError, match="At least two"):
         store.start_local_pygame(code, "Host")
     store.join_lobby(code, "Guest", player_color="Ruby Red")

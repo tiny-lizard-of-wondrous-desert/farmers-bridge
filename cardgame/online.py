@@ -78,8 +78,7 @@ PLAYER_COLORS = {
 
 # Older rooms used generic labels; retain their display colors when reconnecting.
 LEGACY_PLAYER_COLORS = {
-    f"Color {index + 1:02d}": color_name
-    for index, color_name in enumerate(PLAYER_COLORS)
+    f"Color {index + 1:02d}": color_name for index, color_name in enumerate(PLAYER_COLORS)
 }
 
 
@@ -408,7 +407,9 @@ class OnlineRoomStore:
             if state.get("game_mode") != "local_scores" or state["status"] != "manual_bidding":
                 raise ValueError("Manual bidding is not open.")
             players = [Player(player["name"]) for player in state["players"]]
-            game = Game(players, state["round_sequence"], state["dealer_index"], state["round_index"])
+            game = Game(
+                players, state["round_sequence"], state["dealer_index"], state["round_index"]
+            )
             game.validate_bids(bids)
             state["bids"] = dict(bids)
             state["status"] = "manual_bids_review"
@@ -424,7 +425,9 @@ class OnlineRoomStore:
             if state.get("game_mode") != "local_scores" or state["status"] != "manual_tricks":
                 raise ValueError("Manual trick entry is not open.")
             players = [Player(player["name"]) for player in state["players"]]
-            game = Game(players, state["round_sequence"], state["dealer_index"], state["round_index"])
+            game = Game(
+                players, state["round_sequence"], state["dealer_index"], state["round_index"]
+            )
             game.validate_tricks(tricks)
             state["tricks"] = dict(tricks)
             state["status"] = "manual_round_review"
@@ -619,7 +622,10 @@ class OnlineRoomStore:
         def mutation(state):
             if state["players"][0]["name"] != host_name:
                 raise ValueError("Only the host can reset this local game.")
-            if state.get("game_mode") != "local_pygame" or state["status"] != "local_pygame_started":
+            if (
+                state.get("game_mode") != "local_pygame"
+                or state["status"] != "local_pygame_started"
+            ):
                 raise ValueError("This local Pygame game is not awaiting launch.")
             state["status"] = "lobby"
 
