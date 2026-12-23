@@ -55,7 +55,7 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 - Made online player PINs optional at room creation.
 - Changed rankings to dense ranking (ties do not leave rank gaps).
 - Switched Pygame card artwork to the `pygame-cards` standard 52-card set.
-- Grouped optional dependencies into `dev`, `local` and `online`; added a pre-commit uv lock/export hook.
+- Grouped developer tools in the `dev` uv dependency group and Pygame/Streamlit into `local` and `online` extras; added a pre-commit uv lock/export hook.
 - Anchored project data and test imports to the project path rather than the current working directory.
 
 - Updated the Streamlit landing flow so create/join is the first screen and disappears after joining a room.
@@ -67,3 +67,18 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 - Formatted face cards as J, Q, K and A; sorted online hands by suit and rank.
 - Added cumulative score to the bids/tricks table while retaining the current-scores dialog.
 - Added visual/layout proposals for the next table iteration to the README.
+
+- Added physical-card score entry and local Pygame pass-and-play as game types in the same Streamlit lobby used for online play. Local lobbies let the host add players on the shared computer, retain player IDs/colors, and start with two or more players.
+- Added resumable Pygame launcher for local lobby games; a window close preserves the local checkpoint and completed games are saved to the shared CSV history.
+- Added SQLite-backed bid/trick review and scoring phases for the physical-card score-entry lobby.
+- Restored reconnect, descriptive player colors with legacy-color compatibility, mobile Hand/Game Mat checkboxes, and staged card selection (select, optional clear/swap, Submit card).
+- Aligned uv setup with `uv sync --all-extras`: `dev` remains a dependency group; `local` and `online` are optional project extras. The single `requirements.txt` export includes dev tools and all extras.
+
+
+### Fixed and aligned with the updated release checklist
+- Restored descriptive player color names while retaining compatibility with rooms saved using legacy color labels.
+- Restored reconnect to active rooms using the existing room code and player authentication; reconnection does not add a second player record to the room.
+- Restored mobile Hand and Game Mat checkboxes (either or both panels can be displayed), staged card selection with clear/swap and Submit card, and visible disabled illegal cards.
+- Added local physical-card score entry and local Pygame pass-and-play choices to the same initial **Create a lobby** workflow as online games. The host adds local players and starts with at least two players.
+- Added host-reviewed manual bid/trick phases for physical-card score-entry games and a resumable Pygame launcher for local pass-and-play.
+- Updated `uv` configuration to use the `dev` dependency group and `local`/`online` optional extras, with one combined `requirements.txt` export.

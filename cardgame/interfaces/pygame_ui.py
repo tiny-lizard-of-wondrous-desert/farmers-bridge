@@ -12,7 +12,7 @@ try:
     import pygame
     from pygame_cards.classics import CardSets
 except ImportError as exc:  # Import only when this optional interface is selected.
-    raise ImportError("Pygame mode requires `uv sync --group local`.") from exc
+    raise ImportError("Pygame mode requires `uv sync --no-default-groups --extra local`.") from exc
 
 WIDTH, HEIGHT = 1100, 760
 BG, WHITE = (24, 92, 67), (245, 245, 235)

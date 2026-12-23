@@ -9,7 +9,7 @@
 - The host starts the game; bidding starts left of the dealer and the dealer bids last.
 - Each player sees only their own hand. The server-side room state contains all hands, but the UI only renders the connected player's hand.
 - The app enforces turn order and follow-suit, calculates trick winners, and displays trump, bids, trick totals, played cards and scores.
-- There is a bid-review phase in which players can correct their own bids, followed by host confirmation.
+- There is a bid-review phase in which the host reviews and can correct any player's bid before confirming the round.
 - There is a trick-review phase in which the host can correct trick totals; totals must still equal the number of tricks in the round.
 - At game completion, the host can save the game into the same `data/game_history.csv` format used by the local modes.
 
@@ -39,7 +39,7 @@ Streamlit documents the free Community Cloud deployment flow here: <https://docs
 ## Run locally
 
 ```bash
-uv sync --no-default-groups --group online
+uv sync --no-default-groups --extra online
 uv run --no-sync streamlit run streamlit_app.py
 ```
 
@@ -47,7 +47,16 @@ For local backup testing, set `FARMERS_BRIDGE_BACKUP_REPO`, `FARMERS_BRIDGE_BACK
 and optionally `FARMERS_BRIDGE_BACKUP_BRANCH` as environment variables. The same adapter works
 locally and on Streamlit.
 
-Open the displayed local URL in separate browser windows/devices. Create a room, optionally share each player's PIN privately, and connect each player. The first listed player is the host.
+Open the displayed local URL in separate browser windows/devices. Create an online room, optionally share each player's PIN privately, and connect each player. The first listed player is the host.
+
+## Local game modes through the same lobby
+
+The Streamlit **Create a lobby** screen also supports two shared-computer game types:
+
+- **Physical cards with score entry:** the host adds each player in the lobby, starts once at least two are present, then records and reviews every player's bids and trick totals. The app does not deal cards, choose trump or determine trick winners in this mode.
+- **Pygame pass-and-play:** the host adds players in the same lobby, then the app launches a separate Pygame window on the computer running Streamlit. Players pass that computer to enter bids and play their hands. Install both the `online` and `local` extras (`uv sync --no-default-groups --extra online --extra local`).
+
+Pygame must run on the same machine as the Streamlit server for this workflow. It is intended for a locally hosted app, not Streamlit Community Cloud: a Pygame window launched by a cloud server would appear on that server, not on a remote player's computer. The original console mode in `main.py` remains available independently.
 
 
 ## Recovery behaviour
@@ -66,8 +75,8 @@ The app's rendering layer only displays the connected player's hand, but the SQL
 
 ## Lobby joining
 
-The host creates a room with their own username and the number of player seats.
-Each remaining player joins with the room code and enters their own username; if
-PINs are enabled, each joining player chooses their own PIN. The lobby shows
-registered players and the remaining open seats, and the host cannot start until
-all seats are filled. Use pseudonymous usernames rather than real names.
+Online rooms are open-ended: the host creates the room with their own username, and each
+other player joins with the room code and their own username. If PINs are enabled, each
+joining player chooses their own PIN. The host can start once at least two players have
+joined; there is no fixed seat count. Local rooms use the same lobby state and let the
+host add each player on the shared computer. Use pseudonymous usernames rather than real names.

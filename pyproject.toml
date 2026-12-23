@@ -3,15 +3,24 @@ name = "farmers-bridge"
 version = "0.2.0"
 description = "A multi-interface trick-taking card game"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "ruff>=0.17.6",
     "tox>=4.67.16",
+    ]
+
+[project.optional-dependencies]
+local = [
+    "pygame>=2.6.1",
+    "pygame-cards>=0.2.0",
+]
+online = [
+    "streamlit>=1.40",
 ]
 
 [tool.uv]
 package = false
-default-groups = []
+default-groups = ["dev"]
 
 [dependency-groups]
 dev = [
@@ -21,13 +30,6 @@ dev = [
     "tox>=4",
     "uv>=0.13.10",
     "pre-commit>=3.5",
-]
-local = [
-    "pygame>=2.6.1",
-    "pygame-cards>=0.2.0",
-]
-online = [
-    "streamlit>=1.40",
 ]
 
 [tool.pytest.ini_options]
@@ -43,8 +45,8 @@ select = ["E", "F", "I", "B", "UP"]
 ignore = [
     "E501",
     "E701", # Multiple statements on one line (colon)
-    "E402" # Module level import not at top of file
-    ]
+    "E402", # Module level import not at top of file
+]
 
 [tool.coverage.run]
 branch = true

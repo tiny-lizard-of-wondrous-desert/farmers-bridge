@@ -151,12 +151,12 @@ def test_player_colors_are_unique_and_saved_for_each_room_member(tmp_path):
     assert len(set(PLAYER_COLORS.values())) == 52
     store = OnlineRoomStore(tmp_path / "player-colors.sqlite3")
     code, _ = store.create_room(
-        ["Host"], 1, 1, False, require_pins=False, player_colors=["Color 01"]
+        ["Host"], 1, 1, False, require_pins=False, player_colors=["Crimson Red"]
     )
-    assert store.load(code)["players"][0]["color"] == "Color 01"
-    store.join_lobby(code, "Guest", player_color="Color 02")
+    assert store.load(code)["players"][0]["color"] == "Crimson Red"
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
     state = store.load(code)
-    assert [player["color"] for player in state["players"]] == ["Color 01", "Color 02"]
+    assert [player["color"] for player in state["players"]] == ["Crimson Red", "Ruby Red"]
     assert len({player["color"] for player in state["players"]}) == 2
     assert set(PLAYER_COLORS) >= {player["color"] for player in state["players"]}
 
@@ -170,11 +170,127 @@ def test_player_colors_reject_duplicates_and_unavailable_colors(tmp_path):
             1,
             False,
             require_pins=False,
-            player_colors=["Color 01", "Color 01"],
+            player_colors=["Crimson Red", "Crimson Red"],
         )
     code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
     with pytest.raises(ValueError, match="available player color"):
-        store.join_lobby(code, "Guest", player_color="Color 01")
-    store.join_lobby(code, "Guest", player_color="Color 02")
+        store.join_lobby(code, "Guest", player_color="Crimson Red")
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
     with pytest.raises(ValueError, match="available player color"):
-        store.join_lobby(code, "Third", player_color="Color 02")
+        store.join_lobby(code, "Third", player_color="Ruby Red")
+
+
+def test_player_color_names_are_descriptive_and_legacy_colors_still_resolve():
+    from cardgame.online import LEGACY_PLAYER_COLORS, PLAYER_COLORS, player_color_hex
+
+    assert len(PLAYER_COLORS) == 52
+    assert all(not name.startswith("Color ") for name in PLAYER_COLORS)
+    assert player_color_hex("Color 01") == PLAYER_COLORS[LEGACY_PLAYER_COLORS["Color 01"]]
+    assert player_color_hex("Crimson Red") == PLAYER_COLORS["Crimson Red"]
+
+
+def test_player_can_reconnect_to_started_room_without_becoming_duplicate(tmp_path):
+    database = tmp_path / "reconnect.sqlite3"
+    store = OnlineRoomStore(database)
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    store.start_game(code, "Host")
+
+    # A new app session/store instance can authenticate the existing player.
+    reconnected_store = OnlineRoomStore(database)
+    assert reconnected_store.authenticate(code, "Guest", "")
+    state = reconnected_store.load(code)
+    assert [player["name"] for player in state["players"]] == ["Host", "Guest"]
+    assert state["status"] == "bidding"
+
+
+def test_legacy_color_label_reserves_its_descriptive_color(tmp_path):
+    import json
+
+    from cardgame.online import canonical_player_color
+
+    store = OnlineRoomStore(tmp_path / "legacy-colors.sqlite3")
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    state = store.load(code)
+    state["players"][0]["color"] = "Color 01"
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+    assert canonical_player_color("Color 01") == "Crimson Red"
+    with pytest.raises(ValueError, match="available player color"):
+        store.join_lobby(code, "Guest", player_color="Crimson Red")
+
+
+def test_local_score_lobby_uses_reviewed_bids_and_tricks(tmp_path):
+    store = OnlineRoomStore(tmp_path / "local-scores.sqlite3")
+    code, _ = store.create_room(
+        ["Host"], 1, 1, False, require_pins=False, game_mode="local_scores"
+    )
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    store.start_game(code, "Host")
+
+    state = store.load(code)
+    assert state["status"] == "manual_bidding"
+    assert state["hands"] == {}
+    assert state["trump_card"] is None
+
+    store.submit_manual_bids(code, "Host", {"Host": 0, "Guest": 0})
+    assert store.load(code)["status"] == "manual_bids_review"
+    store.correct_bid(code, "Host", "Guest", 0)
+    store.confirm_bids(code, "Host")
+    assert store.load(code)["status"] == "manual_tricks"
+
+    store.submit_manual_tricks(code, "Host", {"Host": 1, "Guest": 0})
+    assert store.load(code)["status"] == "manual_round_review"
+    store.finalize_round(code, "Host")
+
+    state = store.load(code)
+    assert state["status"] == "complete"
+    assert state["scores"]["Host"] == -1
+    assert state["scores"]["Guest"] == 10
+    store.save_to_history(code, "Host", tmp_path / "history")
+    from cardgame.storage import CSVStore
+
+    assert len(CSVStore(tmp_path / "history").load_history()) == 2
+
+
+def test_local_score_mode_rejects_invalid_bid_and_trick_totals(tmp_path):
+    store = OnlineRoomStore(tmp_path / "local-score-validation.sqlite3")
+    code, _ = store.create_room(
+        ["Host"], 1, 1, False, require_pins=False, game_mode="local_scores"
+    )
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    store.start_game(code, "Host")
+
+    with pytest.raises(ValueError, match="dealer's bid"):
+        store.submit_manual_bids(code, "Host", {"Host": 0, "Guest": 1})
+    store.submit_manual_bids(code, "Host", {"Host": 0, "Guest": 0})
+    store.confirm_bids(code, "Host")
+    with pytest.raises(ValueError, match="add up to 1"):
+        store.submit_manual_tricks(code, "Host", {"Host": 0, "Guest": 0})
+
+
+def test_local_pygame_lobby_requires_two_players_and_can_be_completed(tmp_path):
+    from cardgame.engine import Game
+    from cardgame.models import Player
+
+    database = tmp_path / "local-pygame.sqlite3"
+    store = OnlineRoomStore(database)
+    code, _ = store.create_room(
+        ["Host"], 1, 1, False, require_pins=False, game_mode="local_pygame"
+    )
+    with pytest.raises(ValueError, match="At least two"):
+        store.start_local_pygame(code, "Host")
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    with pytest.raises(ValueError, match="local Pygame start flow"):
+        store.start_game(code, "Host")
+    store.start_local_pygame(code, "Host")
+    assert store.load(code)["round_sequence"] == [1]
+
+    game = Game.create([Player("Host", "h"), Player("Guest", "g")], 1, 1, False)
+    game.accept_round({"Host": 0, "Guest": 0}, {"Host": 1, "Guest": 0})
+    store.complete_local_pygame(code, "Host", game, tmp_path / "history")
+
+    state = store.load(code)
+    assert state["status"] == "complete"
+    assert state["history_saved"] is True
+    assert state["scores"] == {"Host": -1, "Guest": 10}

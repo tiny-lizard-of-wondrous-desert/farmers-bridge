@@ -5,7 +5,6 @@ SQLite is the low-dependency state store; an optional private-file backup suppor
 
 from __future__ import annotations
 
-import colorsys
 import hashlib
 import json
 import logging
@@ -23,13 +22,75 @@ from .names import clean_player_name
 from .storage import CSVStore
 
 PLAYER_COLORS = {
-    f"Color {index + 1:02d}": "#"
-    + "".join(
-        f"{round(channel * 255):02x}"
-        for channel in colorsys.hsv_to_rgb((index * 0.61803398875) % 1, 0.68, 0.78)
-    )
-    for index in range(52)
+    "Crimson Red": "#DC143C",
+    "Ruby Red": "#C2183A",
+    "Rose Pink": "#E75480",
+    "Hot Pink": "#FF69B4",
+    "Coral Pink": "#F08080",
+    "Salmon": "#FA8072",
+    "Vermilion": "#E34234",
+    "Burnt Orange": "#CC5500",
+    "Tangerine": "#F28500",
+    "Pumpkin Orange": "#FF7518",
+    "Amber": "#FFBF00",
+    "Golden Yellow": "#E6B800",
+    "Mustard": "#D4A017",
+    "Lemon Yellow": "#F4E04D",
+    "Chartreuse": "#7FFF00",
+    "Lime Green": "#7CFC00",
+    "Pear Green": "#A8C66C",
+    "Olive Green": "#708238",
+    "Moss Green": "#8A9A5B",
+    "Fern Green": "#4F7942",
+    "Kelly Green": "#4CBB17",
+    "Emerald Green": "#50C878",
+    "Jade Green": "#00A86B",
+    "Mint Green": "#98FF98",
+    "Seafoam": "#93E9BE",
+    "Teal": "#008080",
+    "Turquoise": "#40E0D0",
+    "Aqua Blue": "#00FFFF",
+    "Sky Blue": "#87CEEB",
+    "Azure Blue": "#007FFF",
+    "Cerulean": "#2A52BE",
+    "Cobalt Blue": "#0047AB",
+    "Royal Blue": "#4169E1",
+    "Sapphire Blue": "#0F52BA",
+    "Indigo": "#4B0082",
+    "Periwinkle": "#CCCCFF",
+    "Lavender": "#B57EDC",
+    "Violet": "#8F00FF",
+    "Amethyst": "#9966CC",
+    "Orchid": "#DA70D6",
+    "Magenta": "#FF00FF",
+    "Fuchsia": "#D500F9",
+    "Plum": "#8E4585",
+    "Mauve": "#E0B0FF",
+    "Berry": "#990F4B",
+    "Raspberry": "#B3446C",
+    "Burgundy": "#800020",
+    "Maroon": "#800000",
+    "Chocolate Brown": "#7B3F00",
+    "Cocoa Brown": "#6F4E37",
+    "Taupe": "#8B8589",
+    "Slate Gray": "#708090",
 }
+
+# Older rooms used generic labels; retain their display colors when reconnecting.
+LEGACY_PLAYER_COLORS = {
+    f"Color {index + 1:02d}": color_name
+    for index, color_name in enumerate(PLAYER_COLORS)
+}
+
+
+def canonical_player_color(color_name: str | None) -> str | None:
+    """Convert a legacy color label to its current descriptive palette name."""
+    return LEGACY_PLAYER_COLORS.get(color_name, color_name)
+
+
+def player_color_hex(color_name: str | None) -> str:
+    """Resolve current or legacy player color names to their display hex value."""
+    return PLAYER_COLORS.get(canonical_player_color(color_name), "#68717d")
 
 
 class OnlineRoomStore:
@@ -77,8 +138,9 @@ class OnlineRoomStore:
         require_pins: bool = True,
         expected_players: int | None = None,
         player_colors: list[str] | None = None,
+        game_mode: str = "online",
     ) -> tuple[str, dict[str, str]]:
-        """Create a lobby; players other than the host join and enter their own names."""
+        """Create an online or local lobby; remaining players join before the host starts."""
         clean = [clean_player_name(name) for name in names]
         if len(clean) < 1 or any(not n for n in clean):
             raise ValueError("Enter the host's username.")
@@ -86,6 +148,8 @@ class OnlineRoomStore:
             raise ValueError("A game requires at least two player seats.")
         if len({n.casefold() for n in clean}) != len(clean):
             raise ValueError("Player names must be unique.")
+        if game_mode not in {"online", "local_scores", "local_pygame"}:
+            raise ValueError("Unknown game mode.")
         if start_round < 1 or end_round < start_round:
             raise ValueError("Invalid round range.")
         if expected_players is not None and end_round * expected_players + 1 > 52:
@@ -121,6 +185,7 @@ class OnlineRoomStore:
             )
         payload = {
             "players": player_rows,
+            "game_mode": game_mode,
             "expected_players": expected_players,
             "require_pins": require_pins,
             "start_round": start_round,
@@ -202,7 +267,9 @@ class OnlineRoomStore:
                 raise ValueError("Too many players for the selected maximum hand size.")
             if state.get("require_pins", True) and not pin:
                 raise ValueError("This room requires you to choose a PIN.")
-            used_colors = {player.get("color") for player in state["players"]}
+            used_colors = {
+                canonical_player_color(player.get("color")) for player in state["players"]
+            }
             available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
             selected_color = player_color or (available_colors[0] if available_colors else None)
             if selected_color not in PLAYER_COLORS or selected_color in used_colors:
@@ -290,10 +357,77 @@ class OnlineRoomStore:
                 raise ValueError("At least two players must join before the game can start.")
             if len(state["players"]) * state["end_round"] + 1 > 52:
                 raise ValueError("Too many players for the selected maximum hand size.")
+            if state.get("game_mode") == "local_pygame":
+                raise ValueError("Use the local Pygame start flow for this lobby.")
             state["round_sequence"] = list(range(state["start_round"], state["end_round"] + 1))
             down_start = state["end_round"] if state["double_max"] else state["end_round"] - 1
             state["round_sequence"] += list(range(down_start, state["start_round"] - 1, -1))
-            self._deal(state)
+            if state.get("game_mode", "online") == "local_scores":
+                state.update(
+                    {
+                        "status": "manual_bidding",
+                        "bids": {},
+                        "tricks": {},
+                        "hands": {},
+                        "trump_card": None,
+                        "trump_suit": None,
+                    }
+                )
+            else:
+                self._deal(state)
+
+        return self._mutate(code, mutation)
+
+    def start_local_pygame(self, code: str, host_name: str):
+        """Mark a local pass-and-play room as started after its checkpoint is saved."""
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can start the game.")
+            if state["status"] != "lobby":
+                raise ValueError("Game has already started.")
+            if state.get("game_mode") != "local_pygame":
+                raise ValueError("This lobby is not configured for Pygame pass-and-play.")
+            if len(state["players"]) < 2:
+                raise ValueError("At least two players must join before the game can start.")
+            if len(state["players"]) * state["end_round"] + 1 > 52:
+                raise ValueError("Too many players for the selected maximum hand size.")
+            state["round_sequence"] = list(range(state["start_round"], state["end_round"] + 1))
+            down_start = state["end_round"] if state["double_max"] else state["end_round"] - 1
+            state["round_sequence"] += list(range(down_start, state["start_round"] - 1, -1))
+            state["status"] = "local_pygame_started"
+
+        return self._mutate(code, mutation)
+
+    def submit_manual_bids(self, code: str, host_name: str, bids: dict[str, int]):
+        """Record all physical-game bids and open the host's bid-review phase."""
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can enter local scores.")
+            if state.get("game_mode") != "local_scores" or state["status"] != "manual_bidding":
+                raise ValueError("Manual bidding is not open.")
+            players = [Player(player["name"]) for player in state["players"]]
+            game = Game(players, state["round_sequence"], state["dealer_index"], state["round_index"])
+            game.validate_bids(bids)
+            state["bids"] = dict(bids)
+            state["status"] = "manual_bids_review"
+
+        return self._mutate(code, mutation)
+
+    def submit_manual_tricks(self, code: str, host_name: str, tricks: dict[str, int]):
+        """Record physical-game trick counts and open the host's trick-review phase."""
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can enter local scores.")
+            if state.get("game_mode") != "local_scores" or state["status"] != "manual_tricks":
+                raise ValueError("Manual trick entry is not open.")
+            players = [Player(player["name"]) for player in state["players"]]
+            game = Game(players, state["round_sequence"], state["dealer_index"], state["round_index"])
+            game.validate_tricks(tricks)
+            state["tricks"] = dict(tricks)
+            state["status"] = "manual_round_review"
 
         return self._mutate(code, mutation)
 
@@ -332,7 +466,7 @@ class OnlineRoomStore:
         def mutation(state):
             if state["players"][0]["name"] != host_name:
                 raise ValueError("Only the host can correct bids.")
-            if state["status"] != "bids_review":
+            if state["status"] not in {"bids_review", "manual_bids_review"}:
                 raise ValueError("Bid corrections are only available during bid review.")
             if player_name not in state["bids"]:
                 raise ValueError("Unknown player.")
@@ -349,14 +483,16 @@ class OnlineRoomStore:
         def mutation(state):
             if state["players"][0]["name"] != host_name:
                 raise ValueError("Only the host can confirm bids.")
-            if state["status"] != "bids_review":
+            if state["status"] not in {"bids_review", "manual_bids_review"}:
                 raise ValueError("Bids are not awaiting review.")
             players = [Player(p["name"]) for p in state["players"]]
             game = Game(
                 players, state["round_sequence"], state["dealer_index"], state["round_index"]
             )
             game.validate_bids(state["bids"])
-            state["status"] = "playing"
+            state["status"] = (
+                "manual_tricks" if state.get("game_mode") == "local_scores" else "playing"
+            )
 
         return self._mutate(code, mutation)
 
@@ -413,7 +549,7 @@ class OnlineRoomStore:
         def mutation(state):
             if state["players"][0]["name"] != host_name:
                 raise ValueError("Only the host can correct trick totals.")
-            if state["status"] != "round_review":
+            if state["status"] not in {"round_review", "manual_round_review"}:
                 raise ValueError("Trick totals are not awaiting review.")
             round_no = self._round(state)
             if (
@@ -432,7 +568,12 @@ class OnlineRoomStore:
         def mutation(state):
             if state["players"][0]["name"] != host_name:
                 raise ValueError("Only the host can finalize a round.")
-            if state["status"] != "round_review":
+            expected_review = (
+                "manual_round_review"
+                if state.get("game_mode") == "local_scores"
+                else "round_review"
+            )
+            if state["status"] != expected_review:
                 raise ValueError("The round is not complete yet.")
             round_no = self._round(state)
             players_for_validation = [Player(p["name"]) for p in state["players"]]
@@ -465,8 +606,57 @@ class OnlineRoomStore:
             state["dealer_index"] = (state["dealer_index"] + 1) % len(state["players"])
             if state["round_index"] >= len(state["round_sequence"]):
                 state["status"] = "complete"
+            elif state.get("game_mode") == "local_scores":
+                state.update({"status": "manual_bidding", "bids": {}, "tricks": {}})
             else:
                 self._deal(state)
+
+        return self._mutate(code, mutation)
+
+    def reset_local_pygame_lobby(self, code: str, host_name: str):
+        """Return a local Pygame room to its lobby if the window could not be launched."""
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can reset this local game.")
+            if state.get("game_mode") != "local_pygame" or state["status"] != "local_pygame_started":
+                raise ValueError("This local Pygame game is not awaiting launch.")
+            state["status"] = "lobby"
+
+        return self._mutate(code, mutation)
+
+    def complete_local_pygame(
+        self,
+        code: str,
+        host_name: str,
+        game: Game,
+        data_dir: str | Path = "data",
+    ):
+        """Save a completed local Pygame game and mark its lobby complete."""
+        game_id, game_number = CSVStore(data_dir).record_game(game)
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can complete this local game.")
+            if state.get("game_mode") != "local_pygame":
+                raise ValueError("This room is not a Pygame pass-and-play game.")
+            if state["status"] != "local_pygame_started":
+                raise ValueError("This local Pygame game is not in progress.")
+            state["scores"] = {player.name: player.score for player in game.players}
+            state["round_results"] = [
+                {
+                    "round": result.round_number,
+                    "bids": dict(result.bids),
+                    "tricks": dict(result.tricks),
+                    "points": dict(result.points),
+                    "scores": dict(result.scores),
+                }
+                for result in game.results
+            ]
+            state["status"] = "complete"
+            state["history_saved"] = True
+            state["history_game_id"] = game_id
+            state["history_game_number"] = game_number
 
         return self._mutate(code, mutation)
 

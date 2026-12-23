@@ -23,9 +23,9 @@ Use a feature branch and make focused changes. Do not commit real player data, P
 ## Before submitting
 
 ```bash
-uv run --group dev pytest
-uv run --group dev ruff check .
-uv run --group dev ruff format --check .
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
 ```
 
 For broad compatibility testing:
@@ -49,18 +49,20 @@ Add tests for new rules, invalid input, normal completion, and relevant interfac
 
 ## Dependency groups and pre-commit
 
-The project uses uv dependency groups:
+The project uses the `dev` uv dependency group and two optional extras:
 
 ```powershell
 uv sync --group dev
-uv sync --group local
-uv sync --group online
-uv run --group dev pre-commit install
+uv sync --no-default-groups --extra local
+uv sync --no-default-groups --extra online
+uv sync --no-default-groups --extra local --extra online
+uv run pre-commit install
 ```
 
-The pre-commit hook updates `uv.lock` and exports every uv dependency group into
+The pre-commit hook updates `uv.lock` and exports the dev group plus all optional extras into
 the single `requirements.txt` before each commit. Do not edit the generated export
-by hand; edit the corresponding group in `pyproject.toml` instead.
+by hand; edit the corresponding group or extra in `pyproject.toml` instead. `uv sync
+--all-extras` is the release-check command and installs the dev group plus both runtime extras.
 
 ## Private player data
 

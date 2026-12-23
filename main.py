@@ -56,7 +56,7 @@ def main() -> None:
             )
         except FileNotFoundError as exc:
             raise RuntimeError(
-                "Install online dependencies with `uv sync --group online`."
+                "Install online dependencies with `uv sync --no-default-groups --extra online`."
             ) from exc
         return
     if mode not in {"1", "2"}:

@@ -13,3 +13,7 @@ data/*.db
 .streamlit/secrets.toml
 .env
 
+
+data/*.csv
+data/saves/
+data/online_rooms.sqlite3

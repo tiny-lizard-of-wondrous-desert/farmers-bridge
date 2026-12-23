@@ -6,17 +6,17 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 ## To-dos for "Ready"
 
 ### First considerations fixes
-New Fixes:
-- Colors show a description, not just the hexcode (roygbiv is fine, but "light x" or a more specific color is better)
-- Mobile should default to game mat or hand, but they should be checkboxes so you can choose to see both at the same time
-- Card selection is not displaying the card correctly - fix.
-- Also for card selection, make there be a "submit card button" once a card is picked so cards can be swapped between each round
-- And still show the cards you aren't allowed to play grey-ed out during selection (already implemented, just make sure to keep)
+
+- [x] Colors show descriptive names, not only hex codes (for example, Crimson Red, Seafoam and Cobalt Blue).
+- [x] Mobile defaults to the game mat, with separate Hand and Game Mat checkboxes; players can select either or both.
+- [x] Card selection displays the rank and suit clearly in the card face.
+- [x] Selecting a card stages it; players can change or clear the selection before pressing **Submit card**.
+- [x] Cards that cannot legally be played remain visible but greyed out and disabled.
 
 ### Next
 
 - [x] Highlight the current player independently of the leader: next bidder during bidding, next player during card play.
-- When game glitches on a device mid game, it can't currently be reach through streamlit - suggest a "reconnect to lobby as player x" method to fix this if only 1-2 players disconnect
+- [x] Reconnect to an in-progress game after a browser/device interruption. A player selects **Reconnect to a game**, enters the room code and their existing username/PIN, and resumes the existing session without becoming a duplicate player. Local shared-computer games can be re-opened by the host on the same computer.
 
 
 ### Possible considerations (reviewed)
@@ -24,7 +24,7 @@ New Fixes:
 Both suggestions are now covered by the implementation above:
 
 - The player table is ordered from the current leader, with a separate "LEAD" marker and independent current-player marker. This makes play order easier to follow. The trade-off is that row positions move when the leader changes; keeping a fixed seat order would be more spatially consistent but harder to follow during a trick.
-- Desktop keeps the hand close to the game mat in an adjustable split view; detected mobile browsers use a Hand / Game Mat switch. This avoids narrow side-by-side panels on phones. User-agent detection can misclassify tablets or unusual browsers, so the desktop full-panel controls remain available as a fallback.
+- Desktop keeps the hand close to the game mat in an adjustable split view; detected mobile browsers use separate Hand and Game Mat checkboxes, allowing either panel or both. This avoids narrow side-by-side panels on phones while retaining the option to show both. User-agent detection can misclassify tablets or unusual browsers, so the same panel controls remain available as a fallback.
 
 No additional behavior was added for this section because the existing fixes and "Next" items already implement both suggestions without introducing another competing layout mode.
 
@@ -35,6 +35,7 @@ No additional behavior was added for this section because the existing fixes and
 - `cardgame/workflows.py`: shared bid/trick collection and correction workflows.
 - `cardgame/interfaces/manual.py`: in-person mode; players use physical cards and enter totals.
 - `cardgame/interfaces/pygame_ui.py`: local pass-and-play card interface.
+- `cardgame/local_launcher.py`: launches or resumes Pygame games created from the shared Streamlit lobby.
 - `cardgame/storage.py`: player directory, game-history CSV persistence and local recovery checkpoints.
 - `cardgame/backup.py`: optional standard-library backup/restore to a separate private GitHub repository.
 - `streamlit_app.py` and `cardgame/online.py`: cross-session room, private hands, bidding, card play, trick calculation and scoring using a shared SQLite room store.
@@ -42,58 +43,78 @@ No additional behavior was added for this section because the existing fixes and
 
 ## Requirements and setup
 
-Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/), then from the project directory:
+Python 3.11–3.13. Install [uv](https://docs.astral.sh/uv/), then from the project directory:
 
 ```powershell
 uv lock
-uv sync --no-default-groups                  # in-person mode, standard library only
-uv sync --no-default-groups --group local    # Pygame pass-and-play (pygame-cards)
-uv sync --no-default-groups --group online  # Streamlit online play
-uv sync --group dev                         # tests, coverage, Ruff, tox and pre-commit
+uv sync --no-default-groups                         # console score-entry mode; standard library only
+uv sync --no-default-groups --extra local           # Pygame pass-and-play
+uv sync --no-default-groups --extra online          # Streamlit lobby and online play
+uv sync --no-default-groups --extra local --extra online  # Streamlit lobby launching local Pygame
+uv sync --group dev                                 # tests, coverage, Ruff, tox and pre-commit
+uv sync --all-extras                                # release-check: dev tools + both runtime extras
 ```
 
-The base engine uses only the Python standard library. No optional group is installed by default.
-Optional dependencies are grouped in `pyproject.toml`: `local`, `online` and `dev`.
-`requirements.txt` is the single generated export containing every group for tools
-that require a pip requirements file. For normal development, select only the
-needed groups with `uv sync --group ...`; do not install the combined export unless
-you want every optional dependency.
+The base engine uses only the Python standard library. `dev` is a uv dependency group;
+`local` (Pygame and pygame-cards) and `online` (Streamlit) are optional project extras.
+The default uv group is `dev`, so `uv run pytest` and `uv run ruff check .` use the
+project's development tools. `requirements.txt` is one generated pip export containing
+the dev group and every optional runtime extra. Normal use can select only the needed
+extras with `uv sync --no-default-groups --extra ...`.
 
-Run the in-person game after the base environment is synced:
+Run the console in-person game after the base environment is synced:
 
 ```bash
 uv run --no-sync python main.py
 ```
 
-Run the Pygame app by choosing mode 2 during setup. Run the Streamlit lobby separately:
+The Streamlit app now uses one shared **Create a lobby** flow for three game types:
+
+- **Online:** each player joins from their own device/browser.
+- **Local — physical cards with score entry:** the host adds everyone in the lobby, then enters bids and trick totals; the app does not deal or determine trump.
+- **Local — pass-and-play:** the host adds everyone in the same lobby, then starts a separate Pygame window on the computer running Streamlit. Players pass that computer to play privately.
+
+Run the Streamlit lobby locally with:
 
 ```bash
-uv sync --no-default-groups --group online
+uv sync --no-default-groups --extra online
 uv run --no-sync streamlit run streamlit_app.py
 ```
+
+To enable the local Pygame option from that same lobby, install both extras:
+
+```bash
+uv sync --no-default-groups --extra online --extra local
+```
+
+The Pygame window is launched on the machine running the Streamlit process. It is for a
+locally hosted Streamlit app, not Streamlit Community Cloud; on a remote host the window
+would open on the server rather than on a player's device. The original console entry
+point (`main.py`) remains available for all local workflows.
 
 ## Tests, lint and formatting
 
 ```bash
-uv run --group dev pytest
-uv run --group dev pytest --cov=cardgame --cov-report=term-missing
-uv run --group dev ruff check .
-uv run --group dev ruff format --check .
-uv run --group dev ruff format .
-uv run --group dev tox
-uv run --group dev pre-commit install
+uv run pytest
+uv run pytest --cov=cardgame --cov-report=term-missing
+uv run ruff check .
+uv run ruff format --check .
+uv run ruff format .
+uv run tox
+uv run pre-commit install
 ```
 
 `tox` delegates dependency selection to uv: `dev` runs tests and Ruff, `local`
-tests the Pygame dependency group, and `online` tests the Streamlit group.
-`uv.lock` pins all dependency groups. A pre-commit hook runs `uv lock` and exports
-all groups into the single `requirements.txt` before each commit, then stages the
-updated lock and export. Install the hook once with `uv run --group dev pre-commit install`.
+adds the Pygame extra, and `online` adds the Streamlit extra. `uv.lock` pins the
+selected development group and extras. A pre-commit hook runs `uv lock` and exports
+the dev group plus every optional extra into the single `requirements.txt` before
+each commit, then stages the updated lock and export. Install it once with
+`uv run pre-commit install`.
 
 ## Gameplay modes
 
-1. **In person:** players use a physical deck of cards. The program records bids and each player's total tricks; it does not deal cards or determine trump.
-2. **Pygame pass-and-play:** the program deals cards, reveals trump, enforces follow-suit and calculates trick winners. It is a shared-device local interface, not online multiplayer.
+1. **Physical cards / score entry:** players use a physical deck. The program records bids and each player's total tricks; it does not deal cards or determine trump. This is available through the console interface and through the local score-entry choice in the shared Streamlit lobby.
+2. **Pygame pass-and-play:** the program deals cards, reveals trump, enforces follow-suit and calculates trick winners. It is available from the console entry point or from the local pass-and-play choice in the Streamlit lobby; the latter launches a separate Pygame window on the host computer.
 3. **Online web:** `streamlit_app.py` supports room creation, optional player PINs, separate browser sessions, private hands, bidding, legal card play, trick calculation, a live-refreshing game mat and scores. It uses standard-library SQLite and CSV; see [ONLINE_PLAY.md](ONLINE_PLAY.md) for durable hosting.
 
 ## Rules implemented
@@ -123,6 +144,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [ONLIN
 - Online rooms persist each state transition in SQLite. Players reconnect with their room code, username and (if enabled) PIN.
 - For Streamlit hosting, configure the optional private GitHub backup in `ONLINE_PLAY.md`. It snapshots the SQLite room database and player/history CSV files after changes. This uses Python's standard library; no Postgres or Supabase dependency is required.
 
-### Online lobby usernames and player count
+### Lobby modes, usernames and player count
 
-The host can start an open lobby once at least two players have joined; there is no fixed seat count. Additional players may join until the host starts the game. The standard 52-card deck still limits the number of players for a selected maximum hand size. Usernames are normalized to letters, numbers, spaces, and common punctuation/emoticon symbols (for example `:)` and `<3`) before being saved. In the Streamlit hand panel, card faces are shown when the panel has enough width; compact rank/suit notation is used in narrow split-screen layouts.
+The same Streamlit landing flow creates an online room or a local room. For local rooms,
+the host adds the other players on the shared computer; the room is still stored in the
+same SQLite format. Physical-card score-entry rooms do not deal cards. Local Pygame rooms
+launch a separate pass-and-play window on the Streamlit host computer. Online rooms remain
+joinable from separate devices. All modes require at least two players and use the open
+lobby until the host starts. Usernames are normalized to letters, numbers, spaces, and
+common punctuation/emoticon symbols (for example `:)` and `<3`) before being saved.
+In the online hand panel, card faces are shown when the panel has enough width; compact
+rank/suit notation is used in narrow split-screen layouts.

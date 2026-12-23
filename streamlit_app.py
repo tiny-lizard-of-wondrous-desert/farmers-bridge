@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,15 +14,23 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from cardgame.models import Card, Suit, legal_cards, trick_winner  # noqa: E402
+from cardgame.engine import Game  # noqa: E402
+from cardgame.models import Card, Player, Suit, legal_cards, trick_winner  # noqa: E402
 from cardgame.names import clean_player_name  # noqa: E402
-from cardgame.online import PLAYER_COLORS, OnlineRoomStore  # noqa: E402
+from cardgame.online import (
+    PLAYER_COLORS,
+    OnlineRoomStore,
+    canonical_player_color,
+    player_color_hex,
+)  # noqa: E402
 from cardgame.storage import CSVStore  # noqa: E402
 
-st.set_page_config(page_title="Farmer's Bridge Online", layout="wide")
-st.title("Farmer's Bridge — Online Play")
-st.caption("Each player joins from their own browser. Only your own hand is displayed.")
-st.caption("The shared game mat refreshes automatically every 3 seconds.")
+st.set_page_config(page_title="Farmer's Bridge", layout="wide")
+st.title("Farmer's Bridge — Game Lobby")
+st.caption(
+    "Create an online room, enter scores for a physical-card game, or start local Pygame pass-and-play."
+)
+st.caption("Online game views refresh automatically every 3 seconds.")
 
 
 def card_label(card: Card) -> str:
@@ -39,6 +48,7 @@ def render_hand_cards(
     clickable: bool = False,
     allowed_cards: list[Card] | None = None,
     key_prefix: str = "hand",
+    selected_card: Card | None = None,
 ) -> Card | None:
     """Render card buttons; use compact notation when space is limited."""
     if not cards:
@@ -58,6 +68,9 @@ def render_hand_cards(
                 font-size: 1.15rem;
                 font-weight: 650;
                 white-space: pre-line;
+                line-height: 1.05;
+                text-align: center;
+                padding: 8px 4px;
                 box-shadow: 0 1px 3px #0002;
             }
             div[class*="st-key-play_card"] button:disabled { opacity: .38; }
@@ -75,7 +88,9 @@ def render_hand_cards(
         for index, card in enumerate(cards):
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
             suit = {"Clubs": "♣", "Diamonds": "♦", "Hearts": "♥", "Spades": "♠"}[card.suit.value]
-            label = f"{rank}{suit}" if compact else f"{rank}\\n{suit}"
+            label = f"{rank}{suit}" if compact else f"{rank}\n{suit}"
+            if card == selected_card:
+                label = f"✓ {label}"
             with columns[index % len(columns)]:
                 if st.button(
                     label,
@@ -176,27 +191,35 @@ def show_trick_winner(winner: str, plays: list[dict]):
 
 
 def render_landing_page():
-    """The create/join choice is shown only before a player joins a room."""
+    """Create, join or reconnect to a room before displaying the game."""
     choice = st.radio(
         "What would you like to do?",
-        ["Start a new game", "Join a lobby"],
+        ["Create a lobby", "Join an online lobby", "Reconnect to a game"],
         horizontal=True,
         key="landing_choice",
     )
-    if choice == "Start a new game":
-        st.subheader("Start a new game")
+    if choice == "Create a lobby":
+        st.subheader("Create a game lobby")
+        mode_labels = {
+            "Online — each player joins from their own device": "online",
+            "Local — physical cards with score entry": "local_scores",
+            "Local — pass-and-play on this computer": "local_pygame",
+        }
         with st.form("create_room"):
-            host_username = st.text_input("Your username")
+            host_username = st.text_input("Host username")
             host_color = st.selectbox(
-                "Your player color",
+                "Host player color",
                 list(PLAYER_COLORS),
-                format_func=lambda color: f"{color} ({PLAYER_COLORS[color]})",
+                format_func=lambda color: color,
             )
+            game_mode_label = st.selectbox("Game type", list(mode_labels))
             start_round = st.number_input("Starting hand size", min_value=1, max_value=13, value=1)
             end_round = st.number_input("Maximum hand size", min_value=1, max_value=13, value=7)
             double_max = st.checkbox("Play the maximum hand size twice", value=True)
-            require_pins = st.checkbox("Require a private player PIN", value=True)
-            create = st.form_submit_button("Create room", type="primary")
+            require_pins = st.checkbox(
+                "Require a private player PIN (online games only)", value=True
+            )
+            create = st.form_submit_button("Create lobby", type="primary")
         if create:
             try:
                 if not host_username.strip():
@@ -206,6 +229,7 @@ def render_landing_page():
                     raise ValueError(
                         "Your username must contain at least one letter, number or symbol."
                     )
+                game_mode = mode_labels[game_mode_label]
                 host_record = data_store.add_player(host_name)
                 code, credentials = store.create_room(
                     [host_record["name"]],
@@ -213,23 +237,29 @@ def render_landing_page():
                     int(end_round),
                     double_max,
                     player_ids=[host_record["player_id"]],
-                    require_pins=require_pins,
+                    require_pins=bool(require_pins and game_mode == "online"),
                     player_colors=[host_color],
+                    game_mode=game_mode,
                 )
                 st.session_state.update(room_code=code, player_name=host_record["name"])
-                if require_pins:
+                if game_mode == "online" and require_pins:
                     st.session_state["new_room_credentials"] = credentials
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    else:
-        st.subheader("Join an existing lobby")
+    elif choice == "Join an online lobby":
+        st.subheader("Join an existing online lobby")
         room_input = st.text_input("Room code").strip().upper()
         room_preview = store.load(room_input) if room_input else None
+        if room_preview and room_preview.get("game_mode", "online") != "online":
+            st.info("This is a local game lobby. The host adds players on the shared computer.")
         existing_names = {
             player["name"].casefold() for player in (room_preview or {}).get("players", [])
         }
-        used_colors = {player.get("color") for player in (room_preview or {}).get("players", [])}
+        used_colors = {
+            canonical_player_color(player.get("color"))
+            for player in (room_preview or {}).get("players", [])
+        }
         available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
         with st.form("join_room"):
             name_input = clean_player_name(st.text_input("Username"))
@@ -243,7 +273,7 @@ def render_landing_page():
                 selected_color = st.selectbox(
                     "Choose your player color",
                     available_colors,
-                    format_func=lambda color: f"{color} ({PLAYER_COLORS[color]})",
+                    format_func=lambda color: color,
                 )
             else:
                 selected_color = None
@@ -251,9 +281,12 @@ def render_landing_page():
             connect = st.form_submit_button("Join lobby", type="primary")
         if connect:
             room = store.load(room_input)
-            if room and room.get("status") == "lobby":
+            if room and room.get("game_mode", "online") != "online":
+                st.error("This room is for local play and cannot be joined from another device.")
+            elif room and room.get("status") == "lobby":
                 existing = any(
-                    p["name"].casefold() == name_input.casefold() for p in room["players"]
+                    player["name"].casefold() == name_input.casefold()
+                    for player in room["players"]
                 )
                 try:
                     if existing:
@@ -274,11 +307,47 @@ def render_landing_page():
                         st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-            elif store.authenticate(room_input, name_input, pin_input):
+            elif room and store.authenticate(room_input, name_input, pin_input):
                 st.session_state.update(room_code=room_input, player_name=name_input)
                 st.rerun()
             else:
                 st.error("Room, username or PIN is incorrect, or the lobby is full.")
+    else:
+        st.subheader("Reconnect to an existing game")
+        st.caption(
+            "Use the room code and the same username/PIN you used before. "
+            "Your hand and the shared game state are restored from the room."
+        )
+        with st.form("reconnect_room"):
+            reconnect_code = st.text_input("Room code").strip().upper()
+            reconnect_name = clean_player_name(st.text_input("Your username"))
+            reconnect_pin = st.text_input(
+                "Player PIN (leave blank if PINs are disabled)", type="password"
+            )
+            reconnect = st.form_submit_button("Reconnect", type="primary")
+        if reconnect:
+            room = store.load(reconnect_code)
+            matching_player = next(
+                (
+                    player
+                    for player in (room or {}).get("players", [])
+                    if player["name"].casefold() == reconnect_name.casefold()
+                ),
+                None,
+            )
+            if matching_player and store.authenticate(
+                reconnect_code, matching_player["name"], reconnect_pin
+            ):
+                if room.get("game_mode", "online") != "online" and matching_player["name"] != room["players"][0]["name"]:
+                    st.error("Local games are controlled by the host on the shared computer.")
+                else:
+                    st.session_state.update(
+                        room_code=reconnect_code,
+                        player_name=matching_player["name"],
+                    )
+                    st.rerun()
+            else:
+                st.error("Room, username or PIN is incorrect. Check your details and try again.")
 
 
 def is_mobile_client() -> bool:
@@ -288,6 +357,179 @@ def is_mobile_client() -> bool:
     except Exception:
         return False
     return any(token in user_agent for token in ("iphone", "android", "mobile", "ipod"))
+
+
+def launch_local_pygame(code: str, host_name: str) -> None:
+    """Open the local Pygame window using the saved game checkpoint."""
+    from cardgame.interfaces.pygame_ui import PygameTable  # noqa: F401
+
+    checkpoint = data_store.load_checkpoint()
+    if checkpoint is None:
+        raise ValueError("No local game checkpoint exists to launch or resume.")
+    log_path = data_store.data_dir / "saves" / "pygame_launcher.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        sys.executable,
+        "-m",
+        "cardgame.local_launcher",
+        "--room-code",
+        code,
+        "--host-name",
+        host_name,
+    ]
+    with log_path.open("a", encoding="utf-8") as log_file:
+        subprocess.Popen(
+            command,
+            cwd=PROJECT_ROOT,
+            stdout=log_file,
+            stderr=log_file,
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+
+
+def render_local_score_game(code: str, name: str, state: dict, players: list[str]) -> None:
+    """Render shared-device physical-card score entry through the common lobby."""
+    is_host = name == players[0]
+    round_index = int(state["round_index"])
+    round_no = state["round_sequence"][round_index]
+    up_rounds = state["end_round"] - state["start_round"] + 1
+    direction = "UP" if round_index < up_rounds else "DOWN"
+
+    st.subheader(
+        f"Round {round_index + 1} of {len(state['round_sequence'])} — "
+        f"{round_no} trick(s) — {direction}"
+    )
+    score_col, detail_col = st.columns([3, 1])
+    with score_col:
+        st.caption("Use your physical deck. This mode records bids and tricks only.")
+    with detail_col:
+        if st.button("Current scores", key=f"local_scores_{code}", use_container_width=True):
+            show_scores(
+                state["scores"],
+                players[state["dealer_index"]],
+                state["round_results"],
+            )
+
+    rows = []
+    for player in players:
+        rows.append(
+            {
+                "Player": player,
+                "Cumulative score": state["scores"].get(player, 0),
+                "Bid called": state.get("bids", {}).get(player, "—"),
+                "Tricks won": state.get("tricks", {}).get(player, "—"),
+            }
+        )
+    st.dataframe(rows, hide_index=True, use_container_width=True)
+    if not is_host:
+        st.info("The host enters and confirms the physical game's scores on this shared device.")
+        return
+
+    if state["status"] == "manual_bidding":
+        with st.form(f"manual_bids_{code}_{round_index}"):
+            st.markdown("**Enter each player's bid.**")
+            bids = {
+                player: st.number_input(
+                    f"{player}'s bid",
+                    min_value=0,
+                    max_value=round_no,
+                    value=int(state.get("bids", {}).get(player, 0)),
+                    key=f"manual_bid_{code}_{round_index}_{player}",
+                )
+                for player in players
+            }
+            submitted = st.form_submit_button("Submit bids for review", type="primary")
+        if submitted:
+            try:
+                store.submit_manual_bids(code, name, {p: int(v) for p, v in bids.items()})
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    elif state["status"] == "manual_bids_review":
+        bid_total = sum(int(value) for value in state["bids"].values())
+        difference = bid_total - round_no
+        if difference > 0:
+            st.info(f"Overcalled by {difference}: bids total {bid_total}, but {round_no} tricks are available.")
+        elif difference < 0:
+            st.info(f"Undercalled by {abs(difference)}: bids total {bid_total}, but {round_no} tricks are available.")
+        else:
+            st.info("Exactly called: the bids total equals the number of available tricks.")
+        correction_player = st.selectbox(
+            "Correct a bid (optional)",
+            ["No correction"] + players,
+            key=f"local_bid_correction_{code}_{round_index}",
+        )
+        if correction_player != "No correction":
+            revised = st.number_input(
+                f"{correction_player}'s corrected bid",
+                min_value=0,
+                max_value=round_no,
+                value=int(state["bids"][correction_player]),
+                key=f"local_bid_revised_{code}_{round_index}_{correction_player}",
+            )
+            if st.button("Save bid correction", key=f"save_local_bid_{code}_{round_index}"):
+                try:
+                    store.correct_bid(code, name, correction_player, int(revised))
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+        if st.button("All bids good — enter tricks", type="primary", key=f"confirm_local_bids_{code}_{round_index}"):
+            try:
+                store.confirm_bids(code, name)
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    elif state["status"] == "manual_tricks":
+        with st.form(f"manual_tricks_{code}_{round_index}"):
+            st.markdown("**Enter the number of tricks each player won.**")
+            tricks = {
+                player: st.number_input(
+                    f"{player}'s tricks won",
+                    min_value=0,
+                    max_value=round_no,
+                    value=0,
+                    key=f"manual_tricks_{code}_{round_index}_{player}",
+                )
+                for player in players
+            }
+            submitted = st.form_submit_button("Submit trick counts for review", type="primary")
+        if submitted:
+            try:
+                store.submit_manual_tricks(code, name, {p: int(v) for p, v in tricks.items()})
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    elif state["status"] == "manual_round_review":
+        st.info("Review trick totals. They must add up to the number of tricks in this round.")
+        correction_player = st.selectbox(
+            "Correct a trick total (optional)",
+            ["No correction"] + players,
+            key=f"local_trick_correction_{code}_{round_index}",
+        )
+        if correction_player != "No correction":
+            revised = st.number_input(
+                f"{correction_player}'s corrected trick total",
+                min_value=0,
+                max_value=round_no,
+                value=int(state["tricks"][correction_player]),
+                key=f"local_trick_revised_{code}_{round_index}_{correction_player}",
+            )
+            if st.button("Save trick correction", key=f"save_local_trick_{code}_{round_index}"):
+                try:
+                    store.correct_trick_count(code, name, correction_player, int(revised))
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+        if st.button("All trick counts good — score round", type="primary", key=f"finalize_local_round_{code}_{round_index}"):
+            try:
+                store.finalize_round(code, name)
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
 
 
 def render_room(code: str, name: str):
@@ -332,38 +574,119 @@ def render_room(code: str, name: str):
     if state["status"] == "lobby":
         expected = state.get("expected_players")
         joined = len(players)
+        game_mode = state.get("game_mode", "online")
+        local_mode = game_mode != "online"
         st.subheader(f"Lobby — {joined} player(s) joined")
         joined_col, waiting_col = st.columns(2)
         with joined_col:
             st.markdown("**Joined**")
             for player_index, player in enumerate(players):
-                player_color = PLAYER_COLORS.get(
-                    state["players"][player_index].get("color"), "#68717d"
-                )
+                player_color = player_color_hex(state["players"][player_index].get("color"))
                 st.markdown(
                     f'<span style="color:{player_color};font-weight:700">● {html.escape(player)}</span>',
                     unsafe_allow_html=True,
                 )
         with waiting_col:
-            st.markdown("**Waiting to join**")
-            if expected is None:
-                st.write("Open lobby — players can keep joining until the host starts.")
+            if local_mode and is_host:
+                st.markdown("**Add a player on this computer**")
+                used_colors = {
+                    canonical_player_color(player.get("color")) for player in state["players"]
+                }
+                available_colors = [
+                    color for color in PLAYER_COLORS if color not in used_colors
+                ]
+                with st.form(f"add_local_player_{code}"):
+                    local_name_input = clean_player_name(st.text_input("Player username"))
+                    local_color = st.selectbox(
+                        "Player color",
+                        available_colors,
+                        format_func=lambda color: color,
+                        key=f"local_color_{code}",
+                        disabled=not available_colors,
+                    )
+                    add_local_player = st.form_submit_button(
+                        "Add player", disabled=not available_colors
+                    )
+                if add_local_player:
+                    try:
+                        if not local_name_input:
+                            raise ValueError("Enter a username.")
+                        player_record = data_store.add_player(local_name_input)
+                        store.join_lobby(
+                            code,
+                            player_record["name"],
+                            player_id=player_record["player_id"],
+                            player_color=local_color,
+                        )
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
             else:
-                for seat in range(expected - joined):
-                    st.write(f"Waiting for player {joined + seat + 1}")
+                st.markdown("**Waiting to join**")
+                if local_mode:
+                    st.write("The host adds all players on the shared computer.")
+                elif expected is None:
+                    st.write("Open lobby — players can keep joining until the host starts.")
+                else:
+                    for seat in range(expected - joined):
+                        st.write(f"Waiting for player {joined + seat + 1}")
         if is_host:
-            st.caption(
-                "Share the room code. Any number of players can join, subject to the 52-card deck limit. Start when at least two have joined."
-            )
+            if local_mode:
+                mode_note = (
+                    "Physical cards are used; this app records bids and tricks only."
+                    if game_mode == "local_scores"
+                    else "Pygame opens a separate window on this computer; pass the computer between players."
+                )
+                st.caption(mode_note)
+            else:
+                st.caption(
+                    "Share the room code. Any number of players can join, subject to the 52-card deck limit. Start when at least two have joined."
+                )
             ready = joined >= 2 and (expected is None or joined == expected)
             if st.button("Start game", type="primary", disabled=not ready):
                 try:
-                    store.start_game(code, name)
+                    if game_mode == "local_pygame":
+                        game = Game.create(
+                            [Player(p["name"], p["player_id"]) for p in state["players"]],
+                            state["start_round"],
+                            state["end_round"],
+                            state["double_max"],
+                            state.get("dealer_index", 0),
+                        )
+                        data_store.save_checkpoint(game)
+                        store.start_local_pygame(code, name)
+                        try:
+                            launch_local_pygame(code, name)
+                        except Exception:
+                            store.reset_local_pygame_lobby(code, name)
+                            data_store.clear_checkpoint()
+                            raise
+                    else:
+                        store.start_game(code, name)
                     st.rerun()
-                except ValueError as exc:
+                except (ImportError, OSError, ValueError, RuntimeError) as exc:
                     st.error(str(exc))
         else:
             st.info("Waiting for the host to start once at least two players have joined.")
+        return
+
+    if state["status"] == "local_pygame_started":
+        st.subheader("Local Pygame pass-and-play")
+        st.info(
+            "The Pygame window runs on the computer hosting this Streamlit app. "
+            "Pass that computer between players. This option is intended for a locally run app, "
+            "not a remote Streamlit Cloud deployment."
+        )
+        if is_host and data_store.load_checkpoint() is not None:
+            st.warning("Resume only after the previous Pygame window has been closed.")
+            if st.button("Open / resume Pygame window", type="primary"):
+                try:
+                    launch_local_pygame(code, name)
+                    st.success("Pygame window opened.")
+                except (ImportError, OSError, ValueError, RuntimeError) as exc:
+                    st.error(str(exc))
+        elif data_store.load_checkpoint() is None:
+            st.caption("No active recovery checkpoint remains. The game may have completed.")
         return
 
     if state["status"] == "complete":
@@ -387,6 +710,10 @@ def render_room(code: str, name: str):
             )
         return
 
+    if state.get("game_mode") == "local_scores":
+        render_local_score_game(code, name, state, players)
+        return
+
     if state.get("trick_history"):
         latest_trick = state["trick_history"][-1]
         trick_signature = f"{code}:{state['round_index']}:{len(state['trick_history'])}"
@@ -401,14 +728,19 @@ def render_room(code: str, name: str):
     mobile_client = is_mobile_client()
     with toolbar_left:
         if mobile_client:
-            mobile_view = st.radio(
-                "View",
-                ["Hand", "Game Mat"],
-                horizontal=True,
-                key="mobile_panel_mode",
-                label_visibility="collapsed",
-            )
-            panel_mode = "Hand full panel" if mobile_view == "Hand" else "Game mat full panel"
+            mobile_hand_col, mobile_mat_col = st.columns(2)
+            with mobile_hand_col:
+                show_hand_mobile = st.checkbox("Your hand", value=False, key=f"mobile_show_hand_{code}")
+            with mobile_mat_col:
+                show_mat_mobile = st.checkbox("Game mat", value=True, key=f"mobile_show_mat_{code}")
+            if show_hand_mobile and show_mat_mobile:
+                panel_mode = "Mobile both"
+            elif show_hand_mobile:
+                panel_mode = "Hand full panel"
+            elif show_mat_mobile:
+                panel_mode = "Game mat full panel"
+            else:
+                panel_mode = "Mobile neither"
         else:
             panel_mode = st.radio(
                 "View",
@@ -456,10 +788,14 @@ def render_room(code: str, name: str):
     hand_col, mat_col = (None, None)
     if panel_mode == "Split screen":
         hand_col, mat_col = st.columns([ratio, 100 - ratio], gap="medium")
+    elif panel_mode == "Mobile both":
+        hand_col, mat_col = st.container(), st.container()
     elif panel_mode == "Hand full panel":
         hand_col = st.container()
-    else:
+    elif panel_mode == "Game mat full panel":
         mat_col = st.container()
+    else:
+        st.info("Select Your hand, Game mat, or both to display a panel.")
 
     if hand_col is not None:
         with hand_col:
@@ -486,22 +822,52 @@ def render_room(code: str, name: str):
                         Suit(state["trick_plays"][0]["suit"]) if state["trick_plays"] else None
                     )
                     allowed = legal_cards(hand_cards, led_suit)
-                    selected_card = render_hand_cards(
+                    selected_key = f"selected_play_card_{code}_{player_index}"
+                    selected_tuple = st.session_state.get(selected_key)
+                    selected_card = (
+                        Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
+                        if selected_tuple
+                        else None
+                    )
+                    if selected_card not in hand_cards or selected_card not in allowed:
+                        selected_card = None
+                        st.session_state.pop(selected_key, None)
+                    newly_selected = render_hand_cards(
                         hand_cards,
                         compact=compact_hand,
                         clickable=True,
                         allowed_cards=allowed,
                         key_prefix="play_card",
+                        selected_card=selected_card,
                     )
-                    if selected_card is not None:
-                        try:
-                            store.play_card(
-                                code, name, selected_card.suit.value, selected_card.rank
-                            )
+                    if newly_selected is not None:
+                        st.session_state[selected_key] = (
+                            newly_selected.suit.value,
+                            newly_selected.rank,
+                        )
+                        st.rerun()
+                    selected_tuple = st.session_state.get(selected_key)
+                    if selected_tuple:
+                        selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
+                        action_col, clear_col = st.columns(2)
+                        with action_col:
+                            submit_card = st.button("Submit card", type="primary", use_container_width=True)
+                        with clear_col:
+                            clear_card = st.button("Clear selection", use_container_width=True)
+                        if clear_card:
+                            st.session_state.pop(selected_key, None)
                             st.rerun()
-                        except ValueError as exc:
-                            st.error(str(exc))
+                        if submit_card:
+                            try:
+                                store.play_card(
+                                    code, name, selected_card.suit.value, selected_card.rank
+                                )
+                                st.session_state.pop(selected_key, None)
+                                st.rerun()
+                            except ValueError as exc:
+                                st.error(str(exc))
                 else:
+                    st.session_state.pop(f"selected_play_card_{code}_{player_index}", None)
                     render_hand_cards(hand_cards, compact=compact_hand)
             if state["status"] == "bidding":
                 bid_index = state["bid_order"][state["bid_turn"]]
@@ -696,7 +1062,7 @@ def render_room(code: str, name: str):
             for index in player_order:
                 player = players[index]
                 player_record = state["players"][index]
-                color = PLAYER_COLORS.get(player_record.get("color"), "#68717d")
+                color = player_color_hex(player_record.get("color"))
                 current_play = current_by_player.get(index)
                 last_play = last_by_player.get(index)
                 current_markers = []
@@ -745,7 +1111,7 @@ def render_room(code: str, name: str):
                         f"Undercalled by {abs(difference)}: bids total {bid_total}, but {round_no} trick(s) are available."
                     )
                 else:
-                    st.info("Exactly called: fix bidding???")
+                    st.info("Exactly called: total bids match the number of available tricks.")
 
             if current_plays:
                 st.caption("Previous trick remains available while this trick is in progress.")
