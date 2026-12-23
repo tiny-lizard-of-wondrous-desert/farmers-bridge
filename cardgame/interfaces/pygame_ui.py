@@ -15,7 +15,7 @@ except ImportError as exc:  # Import only when this optional interface is select
 
 WIDTH, HEIGHT = 1100, 760
 BG, WHITE = (24, 92, 67), (245, 245, 235)
-WARNING_DURATION_MS = 30_000
+WARNING_DURATION_MS = 300_000
 WARNING_BG, WARNING_BORDER, WARNING_TEXT = (255, 240, 205), (180, 110, 20), (70, 45, 10)
 
 
