@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import random
-import re
 
 from ..models import RANKS, Card, Suit, legal_cards, trick_winner
 from ..workflows import collect_bids, review_bids, review_tricks
@@ -59,29 +58,57 @@ class PygameTable:
             "queen": 12,
             "king": 13,
             "ace": 14,
+            "as": 14,
             "j": 11,
             "q": 12,
             "k": 13,
             "a": 14,
         }
+        suit_symbols = {
+            "♣": Suit.CLUBS,
+            "♦": Suit.DIAMONDS,
+            "♥": Suit.HEARTS,
+            "♠": Suit.SPADES,
+        }
+        suit_names = {
+            "clubs": Suit.CLUBS,
+            "club": Suit.CLUBS,
+            "diamonds": Suit.DIAMONDS,
+            "diamond": Suit.DIAMONDS,
+            "hearts": Suit.HEARTS,
+            "heart": Suit.HEARTS,
+            "spades": Suit.SPADES,
+            "spade": Suit.SPADES,
+        }
         for library_card in CardSets.n52.copy():
             name = str(library_card.name)
-            lowered = name.casefold()
-            suit = next(
-                (candidate for candidate in Suit if candidate.value.casefold() in lowered),
-                None,
-            )
+            # pygame_cards uses a Colors enum (♠, ♥, ♦, ♣), not English suit names.
+            color = getattr(library_card, "color", None)
+            color_value = getattr(color, "value", color)
+            suit = suit_symbols.get(str(color_value))
+            if suit is None:
+                # Retain compatibility with card-set variants that spell out suits.
+                suit_text = name.rsplit(" of ", 1)[-1].strip().casefold()
+                suit = suit_names.get(suit_text)
             if suit is None:
                 raise RuntimeError(f"Cannot identify the suit in pygame_cards card {name!r}.")
-            number = getattr(library_card, "number", None)
-            if hasattr(number, "value"):
-                number = number.value
-            if not isinstance(number, int):
-                token = re.split(r"\s+of\s+|\s+", lowered)[0]
-                number = rank_names.get(token, int(token) if token.isdigit() else None)
-            if number not in RANKS:
-                token = re.split(r"\s+of\s+|\s+", lowered)[0]
-                number = rank_names.get(token)
+
+            # Number cards use ints; J/Q/K/A use pygame_cards.classics.Level enums.
+            raw_number = getattr(library_card, "number", None)
+            number = raw_number if isinstance(raw_number, int) else None
+            if number is None:
+                candidates = [
+                    getattr(raw_number, "name", ""),
+                    getattr(raw_number, "value", raw_number),
+                    name.split(" of ", 1)[0].rsplit(".", 1)[-1],
+                ]
+                for candidate in candidates:
+                    token = str(candidate).strip().casefold()
+                    number = rank_names.get(token)
+                    if number is None and token.isdigit():
+                        number = int(token)
+                    if number in RANKS:
+                        break
             if number not in RANKS:
                 raise RuntimeError(f"Cannot identify the rank in pygame_cards card {name!r}.")
             library[(suit, number)] = library_card
