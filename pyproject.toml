@@ -5,9 +5,11 @@ description = "A multi-interface trick-taking card game"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "pygame>=2.6.1",
+    "pygame-cards>=0.2.0",
     "ruff>=0.17.6",
     "tox>=4.67.16",
-    ]
+]
 
 [project.optional-dependencies]
 local = [
