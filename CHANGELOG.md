@@ -1,7 +1,13 @@
 ## [Unreleased]
 
+### Added
+- Host-controlled rematches within the same room: the previous game is saved to history, room players and credentials are retained, the host chooses a new round range and duplicate-maximum setting, and the room returns to an open lobby with fresh zeroed scores.
+- Lobby players can leave before the next start; the host can remove players, and new players can join while the rematch lobby remains open.
+- The full visual game mat now displays the actual playable hand and phase inputs on the felt surface; a compact checkmark beside the cards submits the selected play, and tapping the selected card again clears it.
+
 ### Fixed
 - Refresh local Pygame room inactivity timestamps alongside per-card/per-trick recovery checkpoints so an active local game is not treated as abandoned.
+- Reset round history, bids, tricks, hands, trump and cumulative scores when opening a rematch, and restart the two-hour lobby retention timestamp.
 
 # Farmer's Bridge Changelog
 
@@ -107,7 +113,7 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 ### Added / changed
 - Added full-width Visual game mat, split hand + visual mat, and split hand + original table layouts. The selected layout persists between rounds.
 - Added a configurable visual-board width slider and displayed cumulative scores beside player names on the board.
-- In full-board mode, the logged-in player's private hand and bid/card/trick controls appear directly below the mat.
+- In full-board mode, the logged-in player's private hand and bid/card/trick controls appear inside the same felt mat surface. The inline checkmark submits a selected card.
 - Reconnect now lists unfinished rooms, restricts player selection to the room's existing roster, and prompts for a PIN only when enabled. Authenticating as the original host restores host permissions.
 - Dealer bidding now displays the exact prohibited bid when applicable, or explains that any legal bid is allowed.
 - Player and score tables now size to their content and scroll horizontally only when needed. Current black-suit cards use a high-contrast badge in light and dark themes.

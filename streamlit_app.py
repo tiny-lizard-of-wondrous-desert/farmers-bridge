@@ -7,6 +7,7 @@ import math
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import streamlit as st
@@ -56,10 +57,13 @@ def render_hand_cards(
     allowed_cards: list[Card] | None = None,
     key_prefix: str = "hand",
     selected_card: Card | None = None,
-) -> Card | None:
-    """Render high-contrast card faces or compact, theme-aware suit notation."""
+    confirm_key: str | None = None,
+) -> Card | tuple[Card | None, bool, bool] | None:
+    """Render high-contrast cards; clickable hands include an inline confirm control."""
     if not cards:
         st.caption("No cards remaining.")
+        if clickable and confirm_key:
+            return None, False, False
         return None
     allowed = set(allowed_cards or [])
     if clickable:
@@ -87,6 +91,11 @@ def render_hand_cards(
                 -webkit-text-fill-color: #c62828 !important;
             }
             div[class*="st-key-play_card"] button:disabled { opacity: .38; }
+            div[class*="st-key-confirm_play_card"] button {
+                min-width:34px; min-height:42px; padding:2px; font-size:1.35rem;
+                font-weight:900; background:#176b42 !important; color:#fff !important;
+                -webkit-text-fill-color:#fff !important; border:1px solid #b9e3c9;
+            }
             @media (max-width: 640px) {
                 div[class*="st-key-play_card"] button {
                     min-height: 54px;
@@ -97,8 +106,10 @@ def render_hand_cards(
             """,
             unsafe_allow_html=True,
         )
-        columns = st.columns(min(len(cards), 6 if compact else 5))
+        column_count = min(len(cards), 6 if compact else 5)
+        columns = st.columns([1] * column_count + ([0.42] if confirm_key else []))
         newly_selected = None
+        card_was_clicked = False
         for index, card in enumerate(cards):
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
             suit = SUIT_SYMBOLS[card.suit.value]
@@ -112,7 +123,21 @@ def render_hand_cards(
                     disabled=card not in allowed,
                     use_container_width=True,
                 ):
-                    newly_selected = card
+                    card_was_clicked = True
+                    newly_selected = None if card == selected_card else card
+        if confirm_key:
+            effective_selection = newly_selected if card_was_clicked else selected_card
+            with columns[-1]:
+                st.markdown("<div style='height:5px'></div>", unsafe_allow_html=True)
+                confirm_clicked = st.button(
+                    "✓",
+                    key=confirm_key,
+                    type="primary",
+                    disabled=effective_selection is None,
+                    use_container_width=True,
+                    help="Play the selected card",
+                )
+            return newly_selected, card_was_clicked, confirm_clicked
         return newly_selected
 
     if compact:
@@ -213,6 +238,8 @@ def render_visual_board(
     current_winner: int | None,
     board_scale_pct: int = 100,
     aspect_ratio: float = 1.25,
+    viewer_hand_label: str = "YOUR HAND",
+    integrated_mat: bool = False,
 ) -> None:
     """Render a customizable felt mat with public information and the viewer's hand."""
     player_count = len(players)
@@ -246,24 +273,11 @@ def render_visual_board(
         score = state.get("scores", {}).get(player, 0)
         card_count = len(hands.get(str(index), []))
         if index == viewer_index:
-            own_cards = sorted(
-                (Card(Suit(suit), int(rank)) for suit, rank in hands.get(str(index), [])),
-                key=lambda card: (list(Suit).index(card.suit), card.rank),
+            # The live Streamlit card buttons and phase controls are rendered in the
+            # shared felt container immediately after the seat layout.
+            card_area_markup = (
+                f'<div class="fb-board-own-label">{html.escape(viewer_hand_label)}</div>'
             )
-            own_hand_markup = (
-                '<div class="fb-board-own-label">YOUR HAND</div>'
-                '<div class="fb-board-own-hand" aria-label="Your private hand">'
-                + "".join(
-                    (
-                        f'<span class="fb-board-own-card" style="color:{"#c62828" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"}">'
-                        f"<b>{html.escape({11: 'J', 12: 'Q', 13: 'K', 14: 'A'}.get(card.rank, str(card.rank)))}</b>"
-                        f"<span>{SUIT_SYMBOLS[card.suit.value]}</span></span>"
-                    )
-                    for card in own_cards
-                )
-                + "</div>"
-            )
-            card_area_markup = own_hand_markup
         else:
             backs = "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
             card_area_markup = (
@@ -348,6 +362,9 @@ def render_visual_board(
             margin:8px auto 12px; overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
             background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
             box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
+        .fb-board-integrated { border:0 !important; border-radius:0 !important;
+            background:transparent !important; box-shadow:none !important;
+            margin:0 auto 4px !important; }
         .fb-board:before { content:""; position:absolute; left:15%; top:15%; width:70%; height:70%;
             border:1px solid #ffffff35; border-radius:50%; pointer-events:none; }
         .fb-board-seat { position:absolute; z-index:3; transform:translate(-50%,-50%);
@@ -372,14 +389,6 @@ def render_visual_board(
         .fb-board-own-played span { background:#fff; border:1px solid #bbb; border-radius:4px;
             padding:2px 5px; font-weight:900; }
         .fb-board-own-played small { color:#fff; font-size:.56rem; }
-        .fb-board-own-hand { display:grid; grid-template-columns:repeat(13,minmax(0,1fr));
-            gap:3px; width:100%; max-width:460px; margin:5px auto 0; }
-        .fb-board-own-card { display:flex; flex-direction:column; justify-content:space-between;
-            align-items:center; min-width:0; height:40px; padding:2px 1px; box-sizing:border-box;
-            border:1px solid #d5d9de; border-radius:4px; background:#fff;
-            box-shadow:0 1px 2px #0004; font-family:Arial,sans-serif; font-size:.72rem; }
-        .fb-board-own-card b { font-size:.76rem; line-height:1; }
-        .fb-board-own-card span { font-size:1.05rem; line-height:1; }
         .fb-board-card-count { margin-left:5px; font-size:.72rem; font-weight:750; color:#fff; }
         .fb-board-markers { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }
         .fb-board-marker { background:#f4e7bd; color:#382b13; border-radius:4px;
@@ -407,10 +416,6 @@ def render_visual_board(
             .fb-board { border-width:4px; border-radius:18px; }
             .fb-board-seat { width:clamp(88px, 27%, 120px); padding:4px 3px; }
             .fb-board-viewer-seat { width:94%; padding:4px; }
-            .fb-board-own-hand { gap:2px; max-width:100%; }
-            .fb-board-own-card { height:33px; font-size:.62rem; }
-            .fb-board-own-card b { font-size:.64rem; }
-            .fb-board-own-card span { font-size:.9rem; }
             .fb-board-center { width:94px; min-height:112px; font-size:.63rem; }
             .fb-board-played { width:42px; height:58px; padding:3px 4px; }
             .fb-board-played-rank { font-size:13px; }
@@ -424,7 +429,7 @@ def render_visual_board(
         """.replace("TRUMP_INK", trump_ink)
         .replace("BOARD_SCALE", str(max(50, min(100, int(board_scale_pct)))))
         .replace("BOARD_ASPECT", f"{max(0.8, min(1.6, float(aspect_ratio))):.2f}")
-        + f'<div class="fb-board" style="--fb-seat-font:{seat_font}">'
+        + f'<div class="fb-board{" fb-board-integrated" if integrated_mat else ""}" style="--fb-seat-font:{seat_font}">'
         + "".join(seat_markup)
         + "".join(played_markup)
         + '<div class="fb-board-center"><b>TRUMP</b>'
@@ -434,11 +439,11 @@ def render_visual_board(
         + f"<div>{center_turn}</div>{winner_note}</div></div>",
         unsafe_allow_html=True,
     )
-    st.caption(
-        "Your hand appears at your seat on the felt mat; card controls are directly below the board. "
-        "Players are arranged clockwise; face-up cards show the current trick. "
-        "Other players' hands are shown only as card backs and counts."
-    )
+    if not integrated_mat:
+        st.caption(
+            "Your private hand is shown in the hand panel. Opponents' hands remain private "
+            "and appear only as card backs and counts."
+        )
 
 
 def render_hand_and_actions(
@@ -451,10 +456,14 @@ def render_hand_and_actions(
     is_host: bool,
     store: OnlineRoomStore,
     compact_hand: bool = False,
+    bordered: bool = True,
+    section_title: str = "Your hand",
 ) -> None:
-    """Render the viewer's private hand and the action controls immediately below it."""
-    with st.container(border=True):
-        st.markdown("### Your hand")
+    """Render the playable private hand and phase controls in one grouped panel."""
+    game_number = int(state.get("game_number", 1))
+    panel = st.container(border=True) if bordered else nullcontext()
+    with panel:
+        st.markdown(f"### {html.escape(section_title)}")
         hand_cards = sorted(
             [
                 Card(Suit(suit), int(rank))
@@ -467,7 +476,7 @@ def render_hand_and_actions(
             if can_play:
                 led_suit = Suit(state["trick_plays"][0]["suit"]) if state["trick_plays"] else None
                 allowed = legal_cards(hand_cards, led_suit)
-                selected_key = f"selected_play_card_{code}_{player_index}"
+                selected_key = f"selected_play_card_{code}_{game_number}_{player_index}"
                 selected_tuple = st.session_state.get(selected_key)
                 selected_card = (
                     Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
@@ -477,41 +486,31 @@ def render_hand_and_actions(
                 if selected_card not in hand_cards or selected_card not in allowed:
                     selected_card = None
                     st.session_state.pop(selected_key, None)
-                newly_selected = render_hand_cards(
+                newly_selected, card_was_clicked, submit_card = render_hand_cards(
                     hand_cards,
                     compact=compact_hand,
                     clickable=True,
                     allowed_cards=allowed,
-                    key_prefix=f"play_card_{code}",
+                    key_prefix=f"play_card_{code}_{game_number}_{player_index}",
                     selected_card=selected_card,
+                    confirm_key=f"confirm_play_card_{code}_{game_number}_{player_index}",
                 )
-                if newly_selected is not None:
-                    st.session_state[selected_key] = (
-                        newly_selected.suit.value,
-                        newly_selected.rank,
-                    )
+                if card_was_clicked:
+                    if newly_selected is None:
+                        st.session_state.pop(selected_key, None)
+                    else:
+                        st.session_state[selected_key] = (
+                            newly_selected.suit.value,
+                            newly_selected.rank,
+                        )
                 selected_tuple = st.session_state.get(selected_key)
                 if selected_tuple:
                     selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
-                    st.caption(f"Selected: {card_label(selected_card)}")
-                    action_col, clear_col = st.columns(2)
-                    with action_col:
-                        submit_card = st.button(
-                            "Submit card",
-                            type="primary",
-                            use_container_width=True,
-                            key=f"submit_card_{code}_{player_index}",
-                        )
-                    with clear_col:
-                        clear_card = st.button(
-                            "Clear selection",
-                            use_container_width=True,
-                            key=f"clear_card_{code}_{player_index}",
-                        )
-                    if clear_card:
-                        st.session_state.pop(selected_key, None)
-                        st.rerun()
-                    if submit_card:
+                    st.caption(f"Selected: {card_label(selected_card)} · select it again to clear")
+                if submit_card:
+                    selected_tuple = st.session_state.get(selected_key)
+                    if selected_tuple:
+                        selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
                         try:
                             store.play_card(
                                 code, name, selected_card.suit.value, selected_card.rank
@@ -521,7 +520,9 @@ def render_hand_and_actions(
                         except ValueError as exc:
                             st.error(str(exc))
             else:
-                st.session_state.pop(f"selected_play_card_{code}_{player_index}", None)
+                st.session_state.pop(
+                    f"selected_play_card_{code}_{game_number}_{player_index}", None
+                )
                 render_hand_cards(hand_cards, compact=compact_hand)
         else:
             st.caption("Your cards will appear here when the next hand is dealt.")
@@ -546,9 +547,11 @@ def render_hand_and_actions(
                     min_value=0,
                     max_value=round_no,
                     step=1,
-                    key=f"bid_{state['round_index']}_{name}",
+                    key=f"bid_{game_number}_{state['round_index']}_{name}",
                 )
-                if st.button("Submit bid", type="primary", key=f"submit_bid_{code}_{name}"):
+                if st.button(
+                    "Submit bid", type="primary", key=f"submit_bid_{code}_{game_number}_{name}"
+                ):
                     try:
                         store.submit_bid(code, name, int(bid))
                         st.rerun()
@@ -563,7 +566,7 @@ def render_hand_and_actions(
                 correction_player = st.selectbox(
                     "Select a player whose bid needs correcting",
                     ["No correction"] + players,
-                    key=f"bid_correction_player_{state['round_index']}",
+                    key=f"bid_correction_player_{code}_{game_number}_{state['round_index']}",
                 )
                 if correction_player != "No correction":
                     revised_bid = st.number_input(
@@ -572,11 +575,11 @@ def render_hand_and_actions(
                         max_value=round_no,
                         value=int(state["bids"][correction_player]),
                         step=1,
-                        key=f"review_bid_{state['round_index']}_{correction_player}",
+                        key=f"review_bid_{code}_{game_number}_{state['round_index']}_{correction_player}",
                     )
                     if st.button(
                         "Save authorized bid correction",
-                        key=f"save_bid_correction_{code}_{state['round_index']}",
+                        key=f"save_bid_correction_{code}_{game_number}_{state['round_index']}",
                     ):
                         try:
                             store.correct_bid(code, name, correction_player, int(revised_bid))
@@ -586,7 +589,7 @@ def render_hand_and_actions(
                 if st.button(
                     "All bids good — start playing",
                     type="primary",
-                    key=f"confirm_bids_{code}_{state['round_index']}",
+                    key=f"confirm_bids_{code}_{game_number}_{state['round_index']}",
                 ):
                     try:
                         store.confirm_bids(code, name)
@@ -599,7 +602,7 @@ def render_hand_and_actions(
             if state["current_turn"] != player_index:
                 st.info(f"Waiting for {players[state['current_turn']]} to play.")
             else:
-                st.caption("Select a legal card above, then submit it.")
+                st.caption("Select a legal card from your hand, then tap ✓ beside the cards.")
         elif state["status"] == "round_review":
             st.info("All cards have been played. The host reviews the trick totals.")
             if is_host:
@@ -613,11 +616,11 @@ def render_hand_and_actions(
                         max_value=round_no,
                         value=int(state["tricks"][player]),
                         step=1,
-                        key=f"trick_review_{state['round_index']}_{player}",
+                        key=f"trick_review_{code}_{game_number}_{state['round_index']}_{player}",
                     )
                     if st.button(
                         f"Save {player}'s trick correction",
-                        key=f"save_trick_{code}_{state['round_index']}_{player}",
+                        key=f"save_trick_{code}_{game_number}_{state['round_index']}_{player}",
                     ):
                         try:
                             store.correct_trick_count(code, name, player, int(corrected))
@@ -627,7 +630,7 @@ def render_hand_and_actions(
                 if st.button(
                     "All trick counts good — score round",
                     type="primary",
-                    key=f"finalize_tricks_{code}_{state['round_index']}",
+                    key=f"finalize_tricks_{code}_{game_number}_{state['round_index']}",
                 ):
                     try:
                         store.finalize_round(code, name)
@@ -1165,6 +1168,7 @@ def launch_local_pygame(code: str, host_name: str) -> None:
 def render_local_score_game(code: str, name: str, state: dict, players: list[str]) -> None:
     """Render shared-device physical-card score entry through the common lobby."""
     is_host = name == players[0]
+    game_number = int(state.get("game_number", 1))
     round_index = int(state["round_index"])
     round_no = state["round_sequence"][round_index]
     up_rounds = state["end_round"] - state["start_round"] + 1
@@ -1178,7 +1182,9 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
     with score_col:
         st.caption("Use your physical deck. This mode records bids and tricks only.")
     with detail_col:
-        if st.button("Current scores", key=f"local_scores_{code}", use_container_width=True):
+        if st.button(
+            "Current scores", key=f"local_scores_{code}_{game_number}", use_container_width=True
+        ):
             show_scores(
                 state["scores"],
                 players[state["dealer_index"]],
@@ -1201,7 +1207,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         return
 
     if state["status"] == "manual_bidding":
-        with st.form(f"manual_bids_{code}_{round_index}"):
+        with st.form(f"manual_bids_{code}_{game_number}_{round_index}"):
             st.markdown("**Enter each player's bid.**")
             bids = {
                 player: st.number_input(
@@ -1209,7 +1215,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                     min_value=0,
                     max_value=round_no,
                     value=int(state.get("bids", {}).get(player, 0)),
-                    key=f"manual_bid_{code}_{round_index}_{player}",
+                    key=f"manual_bid_{code}_{game_number}_{round_index}_{player}",
                 )
                 for player in players
             }
@@ -1237,7 +1243,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         correction_player = st.selectbox(
             "Correct a bid (optional)",
             ["No correction"] + players,
-            key=f"local_bid_correction_{code}_{round_index}",
+            key=f"local_bid_correction_{code}_{game_number}_{round_index}",
         )
         if correction_player != "No correction":
             revised = st.number_input(
@@ -1245,9 +1251,11 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                 min_value=0,
                 max_value=round_no,
                 value=int(state["bids"][correction_player]),
-                key=f"local_bid_revised_{code}_{round_index}_{correction_player}",
+                key=f"local_bid_revised_{code}_{game_number}_{round_index}_{correction_player}",
             )
-            if st.button("Save bid correction", key=f"save_local_bid_{code}_{round_index}"):
+            if st.button(
+                "Save bid correction", key=f"save_local_bid_{code}_{game_number}_{round_index}"
+            ):
                 try:
                     store.correct_bid(code, name, correction_player, int(revised))
                     st.rerun()
@@ -1256,7 +1264,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         if st.button(
             "All bids good — enter tricks",
             type="primary",
-            key=f"confirm_local_bids_{code}_{round_index}",
+            key=f"confirm_local_bids_{code}_{game_number}_{round_index}",
         ):
             try:
                 store.confirm_bids(code, name)
@@ -1265,7 +1273,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                 st.error(str(exc))
 
     elif state["status"] == "manual_tricks":
-        with st.form(f"manual_tricks_{code}_{round_index}"):
+        with st.form(f"manual_tricks_{code}_{game_number}_{round_index}"):
             st.markdown("**Enter the number of tricks each player won.**")
             tricks = {
                 player: st.number_input(
@@ -1273,7 +1281,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                     min_value=0,
                     max_value=round_no,
                     value=0,
-                    key=f"manual_tricks_{code}_{round_index}_{player}",
+                    key=f"manual_tricks_{code}_{game_number}_{round_index}_{player}",
                 )
                 for player in players
             }
@@ -1290,7 +1298,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         correction_player = st.selectbox(
             "Correct a trick total (optional)",
             ["No correction"] + players,
-            key=f"local_trick_correction_{code}_{round_index}",
+            key=f"local_trick_correction_{code}_{game_number}_{round_index}",
         )
         if correction_player != "No correction":
             revised = st.number_input(
@@ -1298,9 +1306,11 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                 min_value=0,
                 max_value=round_no,
                 value=int(state["tricks"][correction_player]),
-                key=f"local_trick_revised_{code}_{round_index}_{correction_player}",
+                key=f"local_trick_revised_{code}_{game_number}_{round_index}_{correction_player}",
             )
-            if st.button("Save trick correction", key=f"save_local_trick_{code}_{round_index}"):
+            if st.button(
+                "Save trick correction", key=f"save_local_trick_{code}_{game_number}_{round_index}"
+            ):
                 try:
                     store.correct_trick_count(code, name, correction_player, int(revised))
                     st.rerun()
@@ -1309,7 +1319,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         if st.button(
             "All trick counts good — score round",
             type="primary",
-            key=f"finalize_local_round_{code}_{round_index}",
+            key=f"finalize_local_round_{code}_{game_number}_{round_index}",
         ):
             try:
                 store.finalize_round(code, name)
@@ -1330,6 +1340,13 @@ def render_room(code: str, name: str):
         return
 
     players = [player["name"] for player in state["players"]]
+    if name not in players:
+        st.warning("Your player is no longer in this lobby.")
+        if st.button("Return to start/join", key=f"removed_player_exit_{code}"):
+            st.session_state.pop("room_code", None)
+            st.session_state.pop("player_name", None)
+            st.rerun()
+        return
     is_host = name == players[0]
     st.divider()
     head_left, head_right = st.columns([3, 1])
@@ -1416,6 +1433,27 @@ def render_room(code: str, name: str):
                 else:
                     for seat in range(expected - joined):
                         st.write(f"Waiting for player {joined + seat + 1}")
+        if is_host and len(players) > 1:
+            with st.expander("Manage players in this lobby"):
+                player_to_remove = st.selectbox(
+                    "Remove a player", players[1:], key=f"remove_lobby_player_{code}"
+                )
+                if st.button("Remove selected player", key=f"remove_lobby_player_button_{code}"):
+                    try:
+                        store.remove_lobby_player(code, name, player_to_remove)
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+        elif not is_host and not local_mode:
+            if st.button("Leave lobby", key=f"leave_lobby_{code}"):
+                try:
+                    store.leave_lobby(code, name)
+                    st.session_state.pop("room_code", None)
+                    st.session_state.pop("player_name", None)
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+
         if is_host:
             if local_mode:
                 mode_note = (
@@ -1483,58 +1521,109 @@ def render_room(code: str, name: str):
         render_fit_table(
             [{"Rank": ranks[score], "Player": player, "Score": score} for player, score in ordered]
         )
-        if is_host and not state.get("history_saved"):
-            save_col, discard_col = st.columns(2)
-            with save_col:
-                save_game = st.button(
-                    "Save game to player records",
-                    type="primary",
-                    key=f"save_completed_game_{code}",
-                    use_container_width=True,
-                )
-            with discard_col:
-                discard_game = st.button(
-                    "Discard game",
-                    key=f"discard_completed_game_{code}",
-                    use_container_width=True,
-                )
-            if save_game:
-                try:
-                    store.save_to_history(code, name)
-                    st.success("Game saved to player records.")
-                    st.rerun()
-                except ValueError as exc:
-                    st.error(str(exc))
-            if discard_game:
-                st.session_state[f"confirm_discard_{code}"] = True
-                st.rerun()
-            if st.session_state.get(f"confirm_discard_{code}"):
-                st.warning(
-                    "Discard this completed game? It will be removed from the room list and "
-                    "will not be added to player history. This cannot be undone."
-                )
-                confirm_col, cancel_col = st.columns(2)
-                with confirm_col:
-                    confirm_discard = st.button(
-                        "Yes, discard game", type="primary", key=f"confirm_discard_yes_{code}"
+        if is_host:
+            if not state.get("history_saved"):
+                save_col, discard_col = st.columns(2)
+                with save_col:
+                    save_game = st.button(
+                        "Save game to player records",
+                        type="primary",
+                        key=f"save_completed_game_{code}",
+                        use_container_width=True,
                     )
-                with cancel_col:
-                    cancel_discard = st.button("Keep game", key=f"confirm_discard_no_{code}")
-                if confirm_discard:
+                with discard_col:
+                    discard_game = st.button(
+                        "Discard game",
+                        key=f"discard_completed_game_{code}",
+                        use_container_width=True,
+                    )
+                if save_game:
                     try:
-                        store.discard_completed_room(code, name)
-                        st.session_state.pop(f"confirm_discard_{code}", None)
-                        for session_key in ("room_code", "player_name"):
-                            st.session_state.pop(session_key, None)
+                        store.save_to_history(code, name)
+                        st.success("Game saved to player records.")
                         st.rerun()
                     except ValueError as exc:
                         st.error(str(exc))
-                if cancel_discard:
-                    st.session_state.pop(f"confirm_discard_{code}", None)
+                if discard_game:
+                    st.session_state[f"confirm_discard_{code}"] = True
                     st.rerun()
-        elif state.get("history_saved"):
-            st.success(
-                f"Saved as game #{state['history_game_number']} ({state['history_game_id']})."
+                if st.session_state.get(f"confirm_discard_{code}"):
+                    st.warning(
+                        "Discard this completed game? It will be removed from the room list and "
+                        "will not be added to player history. This cannot be undone."
+                    )
+                    confirm_col, cancel_col = st.columns(2)
+                    with confirm_col:
+                        confirm_discard = st.button(
+                            "Yes, discard game", type="primary", key=f"confirm_discard_yes_{code}"
+                        )
+                    with cancel_col:
+                        cancel_discard = st.button("Keep game", key=f"confirm_discard_no_{code}")
+                    if confirm_discard:
+                        try:
+                            store.discard_completed_room(code, name)
+                            st.session_state.pop(f"confirm_discard_{code}", None)
+                            for session_key in ("room_code", "player_name"):
+                                st.session_state.pop(session_key, None)
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+                    if cancel_discard:
+                        st.session_state.pop(f"confirm_discard_{code}", None)
+                        st.rerun()
+            else:
+                st.success(
+                    f"Saved as game #{state['history_game_number']} ({state['history_game_id']})."
+                )
+
+            max_hand = min(13, 51 // max(1, len(players)))
+            rematch_number = int(state.get("game_number", 1))
+            with st.expander("Start another game in this lobby", expanded=True):
+                st.write(
+                    "The previous game will be saved to player records if it has not already "
+                    "been saved. Current players, colors and PINs stay in this room; scores, "
+                    "cards and round history reset. After returning to the lobby, players may "
+                    "leave or new players may join until you start the next game."
+                )
+                with st.form(f"prepare_rematch_{code}_{rematch_number}"):
+                    rematch_start = st.number_input(
+                        "Starting hand size",
+                        min_value=1,
+                        max_value=max_hand,
+                        value=min(max(1, int(state.get("start_round", 1))), max_hand),
+                        key=f"rematch_start_{code}_{rematch_number}",
+                    )
+                    rematch_end = st.number_input(
+                        "Maximum hand size",
+                        min_value=int(rematch_start),
+                        max_value=max_hand,
+                        value=min(
+                            max(int(state.get("end_round", max_hand)), int(rematch_start)), max_hand
+                        ),
+                        key=f"rematch_end_{code}_{rematch_number}",
+                    )
+                    rematch_double = st.checkbox(
+                        "Play the maximum hand size twice",
+                        value=bool(state.get("double_max", True)),
+                        key=f"rematch_double_{code}_{rematch_number}",
+                    )
+                    start_new_game = st.form_submit_button("Yes, start a new game", type="primary")
+                if start_new_game:
+                    try:
+                        # Preserve the previous result before resetting this room.
+                        latest_state = store.load(code)
+                        if latest_state and not latest_state.get("history_saved"):
+                            store.save_to_history(code, name)
+                        store.prepare_next_game_lobby(
+                            code, name, int(rematch_start), int(rematch_end), rematch_double
+                        )
+                        st.session_state.pop(f"confirm_discard_{code}", None)
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+        else:
+            st.info(
+                "The host can save the completed game and return everyone to this lobby for another game."
             )
         return
 
@@ -1544,7 +1633,10 @@ def render_room(code: str, name: str):
 
     if state.get("trick_history"):
         latest_trick = state["trick_history"][-1]
-        trick_signature = f"{code}:{state['round_index']}:{len(state['trick_history'])}"
+        trick_signature = (
+            f"{code}:{state.get('game_number', 1)}:"
+            f"{state['round_index']}:{len(state['trick_history'])}"
+        )
         if st.session_state.get("last_trick_popup") != trick_signature:
             st.session_state["last_trick_popup"] = trick_signature
             show_trick_winner(latest_trick["winner"], latest_trick["plays"])
@@ -1684,7 +1776,7 @@ def render_room(code: str, name: str):
         else None
     )
 
-    def render_hand_panel(compact_hand: bool = False):
+    def render_hand_panel(compact_hand: bool = False, embedded_in_board: bool = False):
         render_hand_and_actions(
             code=code,
             name=name,
@@ -1695,9 +1787,11 @@ def render_room(code: str, name: str):
             is_host=is_host,
             store=store,
             compact_hand=compact_hand,
+            bordered=not embedded_in_board,
+            section_title=("Your hand · select cards here" if embedded_in_board else "Your hand"),
         )
 
-    def render_visual_panel():
+    def render_visual_panel(viewer_hand_label: str = "YOUR HAND · LEFT PANEL"):
         render_visual_board(
             state,
             players,
@@ -1706,6 +1800,7 @@ def render_room(code: str, name: str):
             current_winner,
             board_scale_pct=board_scale_pct,
             aspect_ratio=board_aspect_ratio,
+            viewer_hand_label=viewer_hand_label,
         )
 
     def render_table_panel():
@@ -1734,15 +1829,57 @@ def render_room(code: str, name: str):
         )
 
     if view_mode == "Visual game mat":
-        # Full-width board mode: the private hand and all actions sit directly below the mat.
-        render_visual_panel()
-        render_hand_panel(compact_hand=not st.session_state.get(f"show_card_faces_{code}", True))
+        # Render the live hand and all phase controls inside the same felt surface as
+        # the board. Streamlit widgets remain native/accessible and the cards are live.
+        mat_key = f"visual_game_mat_{code}"
+        st.markdown(
+            f"""
+            <style>
+            .st-key-{mat_key} {{
+                background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
+                border:6px solid #8b6c46; border-radius:28px;
+                padding:12px 16px 18px; box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004;
+                color:#fff;
+            }}
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] h3,
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] p,
+            .st-key-{mat_key} [data-testid="stWidgetLabel"] p,
+            .st-key-{mat_key} [data-testid="stCaptionContainer"] {{ color:#fff !important; }}
+            .st-key-{mat_key} [data-testid="stNumberInput"] input,
+            .st-key-{mat_key} [data-testid="stSelectbox"] div {{ color:#171717; }}
+            .st-key-{mat_key} [data-testid="stWidgetLabel"] {{ color:#fff !important; }}
+            .st-key-{mat_key} [data-testid="stButton"] button {{ color:#fff; }}
+            .st-key-{mat_key} div[class*="st-key-play_card"] button {{
+                background:#fff !important; color:#171717 !important;
+                -webkit-text-fill-color:#171717 !important;
+            }}
+            .st-key-{mat_key} [data-testid="stAlert"] {{ color:var(--text-color); }}
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+        with st.container(key=mat_key):
+            render_visual_board(
+                state,
+                players,
+                player_index,
+                active_index,
+                current_winner,
+                board_scale_pct=board_scale_pct,
+                aspect_ratio=board_aspect_ratio,
+                viewer_hand_label="YOUR HAND",
+                integrated_mat=True,
+            )
+            render_hand_panel(
+                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True),
+                embedded_in_board=True,
+            )
     elif view_mode == "Split screen: hand + game mat":
         if mobile_client:
             render_hand_panel(
                 compact_hand=not st.session_state.get(f"show_card_faces_{code}", True)
             )
-            render_visual_panel()
+            render_visual_panel("YOUR HAND · PLAYABLE HAND ABOVE")
         else:
             hand_col, game_col = st.columns([ratio, 100 - ratio], gap="medium")
             with hand_col:
@@ -1752,7 +1889,7 @@ def render_room(code: str, name: str):
                     )
                 )
             with game_col:
-                render_visual_panel()
+                render_visual_panel("YOUR HAND · LEFT PANEL")
     else:
         if mobile_client:
             render_hand_panel(

@@ -273,6 +273,7 @@ class OnlineRoomStore:
             "trick_plays": [],
             "trick_history": [],
             "round_results": [],
+            "game_number": 1,
         }
         with self._connect() as db:
             db.execute("INSERT INTO rooms(code,payload) VALUES (?,?)", (code, json.dumps(payload)))
@@ -377,6 +378,56 @@ class OnlineRoomStore:
             self.backup.sync(self.database, "data/online_rooms.sqlite3", message)
         except Exception:
             logging.exception("Private online room backup sync failed")
+
+    def leave_lobby(self, code: str, player_name: str) -> dict:
+        """Let a non-host player leave an open lobby before the game starts."""
+        clean_name = clean_player_name(player_name)
+
+        def mutation(state):
+            if state.get("status") != "lobby":
+                raise ValueError("Players can only leave before the host starts the game.")
+            if not state.get("players") or state["players"][0]["name"] == clean_name:
+                raise ValueError("The host cannot leave the lobby while hosting it.")
+            player_index = next(
+                (
+                    index
+                    for index, player in enumerate(state["players"])
+                    if player["name"].casefold() == clean_name.casefold()
+                ),
+                None,
+            )
+            if player_index is None:
+                raise ValueError("That player is not in this lobby.")
+            removed_name = state["players"].pop(player_index)["name"]
+            state["scores"].pop(removed_name, None)
+
+        return self._mutate(code, mutation)
+
+    def remove_lobby_player(self, code: str, host_name: str, player_name: str) -> dict:
+        """Allow the host to remove another player before starting the lobby."""
+        clean_name = clean_player_name(player_name)
+
+        def mutation(state):
+            if state.get("status") != "lobby":
+                raise ValueError("Players can only be removed before the game starts.")
+            if not state.get("players") or state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can remove lobby players.")
+            if clean_name.casefold() == host_name.casefold():
+                raise ValueError("The host cannot remove themselves from the lobby.")
+            player_index = next(
+                (
+                    index
+                    for index, player in enumerate(state["players"])
+                    if player["name"].casefold() == clean_name.casefold()
+                ),
+                None,
+            )
+            if player_index is None:
+                raise ValueError("That player is not in this lobby.")
+            removed_name = state["players"].pop(player_index)["name"]
+            state["scores"].pop(removed_name, None)
+
+        return self._mutate(code, mutation)
 
     def join_lobby(
         self,
@@ -830,6 +881,79 @@ class OnlineRoomStore:
 
         return self._mutate(code, mutation)
 
+    def prepare_next_game_lobby(
+        self,
+        code: str,
+        host_name: str,
+        start_round: int,
+        end_round: int,
+        double_max: bool,
+    ) -> dict:
+        """Save-complete a game, then reset this room to a fresh open lobby.
+
+        The current players, colors, PIN hashes, IDs and room code are retained.
+        All game-specific state and scores are reset, and the lobby retention clock
+        starts again so the new lobby receives its full two-hour window.
+        """
+        start_round = int(start_round)
+        end_round = int(end_round)
+
+        def mutation(state):
+            if not state.get("players") or state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can start another game in this lobby.")
+            if state.get("status") != "complete":
+                raise ValueError("Only a completed game can be restarted in this lobby.")
+            if not state.get("history_saved"):
+                raise ValueError(
+                    "Save the completed game to player records before starting another."
+                )
+            if start_round < 1 or end_round < start_round:
+                raise ValueError("Rounds must satisfy 1 <= starting round <= maximum round.")
+            if end_round * len(state["players"]) + 1 > 52:
+                max_hand = 51 // len(state["players"])
+                raise ValueError(
+                    f"With {len(state['players'])} players, maximum hand size is {max_hand}."
+                )
+
+            now = time.time()
+            player_names = [player["name"] for player in state["players"]]
+            for player in state["players"]:
+                player["joined"] = True
+
+            state.update(
+                {
+                    "status": "lobby",
+                    "start_round": start_round,
+                    "end_round": end_round,
+                    "double_max": bool(double_max),
+                    "expected_players": None,
+                    "created_at": now,
+                    "last_activity_at": now,
+                    "game_number": int(state.get("game_number", 1)) + 1,
+                    "round_sequence": [],
+                    "round_index": 0,
+                    "dealer_index": 0,
+                    "scores": {player: 0 for player in player_names},
+                    "hands": {},
+                    "trump_suit": None,
+                    "trump_card": None,
+                    "bids": {},
+                    "bid_order": [],
+                    "bid_turn": 0,
+                    "tricks": {},
+                    "leader_index": 0,
+                    "current_turn": 0,
+                    "trick_plays": [],
+                    "trick_history": [],
+                    "round_results": [],
+                    "history_saved": False,
+                }
+            )
+            state.pop("history_game_id", None)
+            state.pop("history_game_number", None)
+
+        return self._mutate(code, mutation)
+
     def discard_completed_room(self, code: str, host_name: str) -> None:
         """Permanently discard an unsaved completed game; only its host may do so."""
         with self._connect() as db:
@@ -885,7 +1009,7 @@ class OnlineRoomStore:
                 results,
                 state["start_round"],
                 state["end_round"],
-                game_id=f"online-{code.upper()}",
+                game_id=f"online-{code.upper()}-{int(state.get('game_number', 1))}",
             )
             game_id, game_number = CSVStore(data_dir).record_game(game)
             state["history_saved"] = True

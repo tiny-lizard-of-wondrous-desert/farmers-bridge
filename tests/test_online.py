@@ -442,3 +442,203 @@ def test_local_pygame_checkpoints_refresh_room_inactivity_timestamp(tmp_path):
     assert state["last_activity_at"] == updated_at
     with pytest.raises(ValueError, match="Only the host"):
         store.touch_local_pygame_activity(code, "Guest")
+
+
+def test_completed_room_can_return_to_lobby_for_a_fresh_game(tmp_path):
+    import json
+    import time
+
+    store = OnlineRoomStore(tmp_path / "rematch.sqlite3")
+    code, pins = store.create_room(
+        ["Host", "Guest"],
+        1,
+        2,
+        False,
+        require_pins=True,
+        player_colors=["Crimson Red", "Chartreuse"],
+    )
+    completed = store.load(code)
+    completed.update(
+        status="complete",
+        history_saved=True,
+        history_game_id="previous-game-id",
+        history_game_number=12,
+        game_number=1,
+        scores={"Host": 125, "Guest": 80},
+        round_sequence=[1, 2, 1],
+        round_index=3,
+        bids={"Host": 1, "Guest": 0},
+        tricks={"Host": 1, "Guest": 0},
+        hands={"0": [], "1": []},
+        trump_suit="Spades",
+        trump_card=["Spades", 14],
+        trick_plays=[{"player_index": 0, "player": "Host", "suit": "Spades", "rank": 14}],
+        trick_history=[{"plays": [], "winner": "Host"}],
+        round_results=[{"round": 1}],
+    )
+    old_created_at = time.time() - 10_000
+    completed["created_at"] = old_created_at
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(completed), code))
+
+    state = store.prepare_next_game_lobby(code, "Host", 2, 3, True)
+
+    assert state["status"] == "lobby"
+    assert state["game_number"] == 2
+    assert state["start_round"] == 2
+    assert state["end_round"] == 3
+    assert state["double_max"] is True
+    assert state["round_sequence"] == []
+    assert state["round_index"] == 0
+    assert state["dealer_index"] == 0
+    assert state["scores"] == {"Host": 0, "Guest": 0}
+    assert state["hands"] == {}
+    assert state["trump_card"] is None
+    assert state["trump_suit"] is None
+    assert state["bids"] == {}
+    assert state["tricks"] == {}
+    assert state["trick_plays"] == []
+    assert state["trick_history"] == []
+    assert state["round_results"] == []
+    assert state["history_saved"] is False
+    assert "history_game_id" not in state
+    assert [player["name"] for player in state["players"]] == ["Host", "Guest"]
+    assert [player["color"] for player in state["players"]] == ["Crimson Red", "Chartreuse"]
+    assert all(player["pin_enabled"] for player in state["players"])
+    assert store.authenticate(code, "Host", pins["Host"])
+    assert store.authenticate(code, "Guest", pins["Guest"])
+    assert state["expected_players"] is None
+    assert state["created_at"] > old_created_at
+
+    store.leave_lobby(code, "Guest")
+    with pytest.raises(ValueError, match="At least two"):
+        store.start_game(code, "Host")
+    store.join_lobby(code, "New Guest", pin="123456", player_color="Violet")
+    state = store.load(code)
+    assert state["status"] == "lobby"
+    assert len(state["players"]) == 2
+    store.start_game(code, "Host")
+    started = store.load(code)
+    assert started["status"] == "bidding"
+    assert started["round_sequence"] == [2, 3, 3, 2]
+    assert started["scores"] == {"Host": 0, "New Guest": 0}
+
+
+def test_rematch_requires_saved_previous_game_and_valid_round_settings(tmp_path):
+    import json
+
+    store = OnlineRoomStore(tmp_path / "rematch-validation.sqlite3")
+    code, _ = store.create_room(["Host", "Guest"], 1, 1, False, require_pins=False)
+    state = store.load(code)
+    state["status"] = "complete"
+    state["history_saved"] = False
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+    with pytest.raises(ValueError, match="Save the completed game"):
+        store.prepare_next_game_lobby(code, "Host", 1, 1, False)
+
+    state["history_saved"] = True
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+    with pytest.raises(ValueError, match="starting round"):
+        store.prepare_next_game_lobby(code, "Host", 2, 1, False)
+    with pytest.raises(ValueError, match="Only the host"):
+        store.prepare_next_game_lobby(code, "Guest", 1, 1, False)
+
+
+def test_lobby_players_can_leave_and_host_can_remove_players(tmp_path):
+    store = OnlineRoomStore(tmp_path / "lobby-leave.sqlite3")
+    code, _ = store.create_room(["Host"], 1, 2, False, require_pins=False)
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    store.join_lobby(code, "Other", player_color="Violet")
+
+    with pytest.raises(ValueError, match="host cannot leave"):
+        store.leave_lobby(code, "Host")
+    store.leave_lobby(code, "Guest")
+    assert [player["name"] for player in store.load(code)["players"]] == ["Host", "Other"]
+
+    with pytest.raises(ValueError, match="Only the host"):
+        store.remove_lobby_player(code, "Other", "Host")
+    with pytest.raises(ValueError, match="cannot remove themselves"):
+        store.remove_lobby_player(code, "Host", "Host")
+    store.remove_lobby_player(code, "Host", "Other")
+    assert [player["name"] for player in store.load(code)["players"]] == ["Host"]
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+    assert [player["name"] for player in store.load(code)["players"]] == ["Host", "Guest"]
+
+
+def test_players_cannot_leave_after_lobby_starts(tmp_path):
+    store = OnlineRoomStore(tmp_path / "leave-after-start.sqlite3")
+    code, _ = store.create_room(["Host", "Guest"], 1, 1, False, require_pins=False)
+    store.start_game(code, "Host")
+    with pytest.raises(ValueError, match="only leave before"):
+        store.leave_lobby(code, "Guest")
+
+
+def test_completed_online_game_is_saved_then_rematched_in_same_room(tmp_path):
+    import json
+
+    from cardgame.storage import CSVStore
+
+    history_dir = tmp_path / "rematch-history"
+    store = OnlineRoomStore(tmp_path / "online-rematch-integration.sqlite3")
+    code, _ = store.create_room(
+        ["Host", "Guest"],
+        1,
+        1,
+        False,
+        require_pins=False,
+        player_colors=["Crimson Red", "Chartreuse"],
+    )
+    store.start_game(code, "Host")
+    store.submit_bid(code, "Guest", 0)
+    store.submit_bid(code, "Host", 0)
+    store.confirm_bids(code, "Host")
+    for _ in range(2):
+        state = store.load(code)
+        player_index = state["current_turn"]
+        player_name = state["players"][player_index]["name"]
+        suit, rank = state["hands"][str(player_index)][0]
+        store.play_card(code, player_name, suit, rank)
+    state = store.load(code)
+    store.finalize_round(code, "Host")
+    state = store.load(code)
+    assert state["status"] == "complete"
+    assert not state.get("history_saved", False)
+
+    store.save_to_history(code, "Host", history_dir)
+    saved_rows = CSVStore(history_dir).load_history()
+    assert len(saved_rows) == 2
+
+    rematch = store.prepare_next_game_lobby(code, "Host", 1, 2, True)
+    assert rematch["status"] == "lobby"
+    assert rematch["scores"] == {"Host": 0, "Guest": 0}
+    assert rematch["game_number"] == 2
+    assert rematch["history_saved"] is False
+    assert len(CSVStore(history_dir).load_history()) == 2
+
+    # A later game from this same room must get a distinct history ID.
+    state = store.load(code)
+    state.update(
+        status="complete",
+        round_sequence=[1],
+        round_index=1,
+        dealer_index=1,
+        scores={"Host": 0, "Guest": 10},
+        round_results=[
+            {
+                "round": 1,
+                "bids": {"Host": 0, "Guest": 0},
+                "tricks": {"Host": 0, "Guest": 1},
+                "points": {"Host": 0, "Guest": 10},
+                "scores": {"Host": 0, "Guest": 10},
+            }
+        ],
+    )
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+    store.save_to_history(code, "Host", history_dir)
+    all_rows = CSVStore(history_dir).load_history()
+    assert len(all_rows) == 4
+    assert len({row["game_id"] for row in all_rows}) == 2
+    assert {row["game_number"] for row in all_rows} == {"1", "2"}

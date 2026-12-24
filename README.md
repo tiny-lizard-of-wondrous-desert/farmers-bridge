@@ -143,7 +143,7 @@ rank/suit notation is used in narrow split-screen layouts.
 ### Current Streamlit layout updates
 - Added three persistent game layouts: full-width Visual game mat, split hand + visual game mat, and split hand + original player table.
 - Added a configurable visual-board maximum width (420–1400 px); the board scales down to fit its available panel.
-- In full-board mode, the viewer's private hand and bid/card/trick controls render immediately below the mat.
+- In full-board mode, the viewer's playable private hand and bid/card/trick controls render inside the same felt game-mat surface. The hand is interactive there; a compact checkmark beside the cards submits the selected card.
 - Added each player's cumulative score beside their name on the visual board.
 - Dealer bid UI now states the exact forbidden bid or confirms that any legal bid is allowed.
 - Reconnect lists unfinished rooms and restricts the player selector to names already in that room; PIN entry is shown only when required. Reconnecting as the first (host) player restores host privileges.
@@ -153,3 +153,5 @@ rank/suit notation is used in narrow split-screen layouts.
 - Unstarted lobby rooms are automatically removed 2 hours after creation. Any room that has started is removed after 14 days without a game-state change. The Create a lobby screen explains this policy.
 - Hosts can discard an unsaved completed game instead of adding it to player history; discarding removes the completed room and cannot be undone.
 - Selecting a card no longer calls an additional explicit rerun, reducing the page-scroll jump when staging a card.
+- Completed online, physical-card and Pygame games can be followed by another game in the same room. The host chooses the new start/max hand size and whether to duplicate the maximum; the previous game is saved first, room players and credentials are retained, scores and round state reset, and the lobby reopens for players to join or leave before the next start.
+- In full Visual game mat mode, the viewer's actual playable hand is displayed on the felt surface, with bid and trick-review controls on that same mat. A small checkmark beside the cards submits the selected card; selecting it again clears the selection. Split-screen visual mode keeps the hand in its adjacent hand panel.

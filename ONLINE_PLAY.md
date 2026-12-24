@@ -82,3 +82,24 @@ other player joins with the room code and their own username. If PINs are enable
 joining player chooses their own PIN. The host can start once at least two players have
 joined; there is no fixed seat count. Local rooms use the same lobby state and let the
 host add each player on the shared computer. Use pseudonymous usernames rather than real names.
+
+
+## Starting another game in the same room
+
+When a game is complete, the host can open another game without creating a new room.
+The previous result is saved to the shared player history first (automatically when
+necessary). The host chooses the next game's starting hand size, maximum hand size and
+whether the maximum is played twice. The room then returns to its lobby with the same
+room code, player IDs, colors and PIN credentials, but with scores, bids, tricks, cards
+and round history reset. The two-hour lobby-retention timer starts again.
+
+Players remain in the lobby by default. Online players may leave before the host starts;
+the host may remove a player, and additional players may join through the normal Join a
+lobby flow. Once the host starts, the regular game-start and turn rules apply.
+
+In full Visual game mat mode, the board, interactive hand, and phase controls share one
+continuous felt surface. The cards displayed there are the actual playable hand; there is
+no separate inert copy. Players select a card from that hand and use the compact checkmark
+button beside the cards to submit it. Selecting the chosen card again clears the selection.
+Bidding, bid review, and host trick-review controls are displayed on the same mat beneath
+the hand. Split-screen layouts retain their dedicated hand panel.
