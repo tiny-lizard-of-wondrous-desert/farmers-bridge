@@ -88,3 +88,13 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 - Added a larger ordered current-trick card display beside the trump card and a collapsed per-round history grouped by trick.
 - Added an optional online visual board showing the trump card centrally, players around a square felt-style mat, public bid/trick/card counts, and current played cards. Opponents' private card faces are never exposed.
 - Reordered default player-color choices for greater visual separation while preserving saved color names and legacy color-index mappings.
+
+## Unreleased — Streamlit layout and reconnect refinements
+
+### Added / changed
+- Added full-width Visual game mat, split hand + visual mat, and split hand + original table layouts. The selected layout persists between rounds.
+- Added a configurable visual-board width slider and displayed cumulative scores beside player names on the board.
+- In full-board mode, the logged-in player's private hand and bid/card/trick controls appear directly below the mat.
+- Reconnect now lists unfinished rooms, restricts player selection to the room's existing roster, and prompts for a PIN only when enabled. Authenticating as the original host restores host permissions.
+- Dealer bidding now displays the exact prohibited bid when applicable, or explains that any legal bid is allowed.
+- Player and score tables now size to their content and scroll horizontally only when needed. Current black-suit cards use a high-contrast badge in light and dark themes.

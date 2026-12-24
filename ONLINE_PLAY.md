@@ -8,12 +8,12 @@
 - Each player connects from a separate browser using the room code, their name and PIN.
 - The host starts the game; bidding starts left of the dealer and the dealer bids last.
 - Each player sees only their own hand. The server-side room state contains all hands, but the UI only renders the connected player's hand.
-- The app enforces turn order and follow-suit, calculates trick winners, and displays trump, bids, trick totals, played cards and scores.
+- The app enforces turn order and follow-suit, calculates trick winners, and displays trump, bids, trick totals, played cards and scores. Players can choose a full-width visual game mat, a split hand + visual mat layout, or a split hand + original player-table layout. The board size and split-panel ratio are adjustable; the chosen layout persists between rounds.
 - There is a bid-review phase in which the host reviews and can correct any player's bid before confirming the round.
 - There is a trick-review phase in which the host can correct trick totals; totals must still equal the number of tricks in the round.
 - At game completion, the host can save the game into the same `data/game_history.csv` format used by the local modes.
 
-The app uses SQLite transactions (Python standard library) for live room state and CSV for player identities and game history. Streamlit fragments refresh the shared game view every three seconds. The SQLite room database records every bid, correction, card play and scoring transition, so a player can reconnect after a browser refresh or server restart if the data directory is restored.
+The app uses SQLite transactions (Python standard library) for live room state and CSV for player identities and game history. Streamlit fragments refresh the shared game view every three seconds. The SQLite room database records every bid, correction, card play and scoring transition. The **Reconnect to a game** screen lists unfinished rooms, then restricts the player selector to names already in the selected room and requests a PIN only when enabled. Selecting the original host's name restores host permissions. A player can reconnect after a browser refresh or server restart if the data directory is restored.
 
 For a public Streamlit deployment, the app can back up its SQLite and CSV files to a **separate private GitHub repository**. This is an optional durable storage adapter implemented with Python's standard library; it does not require Supabase, Postgres or another Python package. A backup is committed after each room-state mutation and after player/history CSV changes. The private repository must be created separately and must not be the public source-code repository.
 

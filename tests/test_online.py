@@ -308,3 +308,36 @@ def test_default_player_colors_are_visually_spread_and_used_in_room_order(tmp_pa
     assert [player["color"] for player in store.load(code)["players"]] == list(
         PLAYER_COLOR_DEFAULT_ORDER[:4]
     )
+
+
+def test_reconnect_room_list_contains_only_unfinished_rooms_and_existing_names(tmp_path):
+    import json
+
+    store = OnlineRoomStore(tmp_path / "reconnect-list.sqlite3")
+    active_code, _ = store.create_room(
+        ["Host"], 1, 1, False, require_pins=False, game_mode="online"
+    )
+    store.join_lobby(active_code, "Guest", player_color="Ruby Red")
+    store.start_game(active_code, "Host")
+
+    local_code, _ = store.create_room(
+        ["Local Host"], 1, 1, False, require_pins=False, game_mode="local_scores"
+    )
+
+    completed_code, _ = store.create_room(
+        ["Finished Host"], 1, 1, False, require_pins=False, game_mode="online"
+    )
+    completed_state = store.load(completed_code)
+    completed_state["status"] = "complete"
+    with store._connect() as db:
+        db.execute(
+            "UPDATE rooms SET payload=? WHERE code=?",
+            (json.dumps(completed_state), completed_code),
+        )
+
+    rooms = {room["code"]: room for room in store.list_reconnectable_rooms()}
+    assert set(rooms) == {active_code, local_code}
+    assert rooms[active_code]["players"] == ["Host", "Guest"]
+    assert rooms[active_code]["status"] == "bidding"
+    assert rooms[local_code]["game_mode"] == "local_scores"
+    assert "pin_hash" not in rooms[active_code]

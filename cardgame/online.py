@@ -277,6 +277,27 @@ class OnlineRoomStore:
             row = db.execute("SELECT payload FROM rooms WHERE code=?", (code.upper(),)).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def list_reconnectable_rooms(self) -> list[dict]:
+        """List unfinished rooms and their existing player names for reconnect."""
+        with self._connect() as db:
+            rows = db.execute("SELECT code, payload FROM rooms ORDER BY code").fetchall()
+        rooms = []
+        for row in rows:
+            state = json.loads(row["payload"])
+            if state.get("status") == "complete":
+                continue
+            rooms.append(
+                {
+                    "code": row["code"],
+                    "status": state.get("status", "unknown"),
+                    "game_mode": state.get("game_mode", "online"),
+                    "players": [player["name"] for player in state.get("players", [])],
+                    "round_index": state.get("round_index", 0),
+                    "round_count": len(state.get("round_sequence", [])),
+                }
+            )
+        return rooms
+
     def _mutate(self, code: str, mutation: Callable[[dict], None]) -> dict:
         """Apply a state transition inside an immediate SQLite transaction."""
         with self._connect() as db:

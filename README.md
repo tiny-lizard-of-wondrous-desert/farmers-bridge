@@ -6,9 +6,9 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 
 ### Possible considerations (reviewed)
 
-The player table remains the detailed default, and online players can now switch the game mat to a second **Visual board** view. The board places the trump card in the center, seats players clockwise around a felt-style square, shows each player's bid/tricks and remaining-card backs, and places face-up cards near the player who played them. The logged-in player's own hand remains in the private Hand panel; opponents' card faces are never rendered.
+Online players can choose among three layouts: **Visual game mat** (full-width board with the logged-in player's hand and controls directly below it), **Split screen: hand + game mat** (private hand beside the visual board), and **Split screen: hand + table** (private hand beside the original detailed player table). The visual mat places trump in the center, seats players clockwise around a felt-style square, shows each player's current score, bid/tricks and remaining-card backs, and places face-up cards near the player who played them. Opponents' private card faces are never rendered. The board size is adjustable with a width slider; split layouts also retain a hand/game-view width slider. The selected layout remains selected between rounds.
 
-The visual board is a moderate-complexity presentation layer because it reuses the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the existing Player table remains preferable for larger groups and narrow devices. The board adds a more intuitive spatial view but uses more screen space and may need further visual tuning after real-device testing.
+The visual board is a presentation layer over the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the original Player table remains preferable for larger groups. On mobile, split layouts stack vertically and the player's hand remains visible. Reconnect now lists unfinished rooms, then asks the returning player to choose an existing username from that room and enter a PIN only when that player's PIN is enabled. Reconnecting as the original host restores host controls.
 
 A collapsed **All cards played this round** history now groups cards chronologically by trick, showing play order, leader and winner. This makes previously played cards easier to review without keeping a long list permanently open. The trade-off is an additional expander when players want to inspect prior tricks.
 
@@ -131,7 +131,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [ONLIN
 
 - In-person games automatically checkpoint after each completed round.
 - Pygame games checkpoint after every card play and trick, so the current hand and partial trick can be restored.
-- Online rooms persist each state transition in SQLite. Players reconnect with their room code, username and (if enabled) PIN.
+- Online rooms persist each state transition in SQLite. Players reconnect by selecting an unfinished room, choosing an existing player name in that room and entering the PIN only if enabled; reconnecting as the original host restores host controls.
 - For Streamlit hosting, configure the optional private GitHub backup in `ONLINE_PLAY.md`. It snapshots the SQLite room database and player/history CSV files after changes. This uses Python's standard library; no Postgres or Supabase dependency is required.
 
 
@@ -146,3 +146,12 @@ lobby until the host starts. Usernames are normalized to letters, numbers, space
 common punctuation/emoticon symbols (for example `:)` and `<3`) before being saved.
 In the online hand panel, card faces are shown when the panel has enough width; compact
 rank/suit notation is used in narrow split-screen layouts.
+
+### Current Streamlit layout updates
+- Added three persistent game layouts: full-width Visual game mat, split hand + visual game mat, and split hand + original player table.
+- Added a configurable visual-board maximum width (420–1400 px); the board scales down to fit its available panel.
+- In full-board mode, the viewer's private hand and bid/card/trick controls render immediately below the mat.
+- Added each player's cumulative score beside their name on the visual board.
+- Dealer bid UI now states the exact forbidden bid or confirms that any legal bid is allowed.
+- Reconnect lists unfinished rooms and restricts the player selector to names already in that room; PIN entry is shown only when required. Reconnecting as the first (host) player restores host privileges.
+- Player tables and score summaries use content-width columns with horizontal scrolling only when necessary; black-suit current cards use a high-contrast dark badge for both light and dark themes.

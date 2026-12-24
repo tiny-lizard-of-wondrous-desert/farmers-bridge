@@ -1,16 +1,5 @@
 # Release checklist
 
-## Feature checks against the README
-
-- [x] Mobile Hand/Game Mat checkboxes support either or both panels.
-
-## Manual and data checks
-
-- [ ] Pygame tested manually on Windows/macOS/Linux.
-- [ ] Pygame launched from the local Streamlit lobby and early window-close/resume tested on Windows.
-- [ ] CSV migration tested against a copy of real historical data (automated migration tests use temporary fixtures).
-- [ ] Game completion and early window-close behavior verified in a real Pygame session.
-- [ ] Online mode security, authentication and persistent database reviewed before public deployment.
 
 ## Current environment notes
 

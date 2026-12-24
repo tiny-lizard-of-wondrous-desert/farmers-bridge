@@ -209,8 +209,9 @@ def render_visual_board(
     viewer_index: int,
     active_index: int | None,
     current_winner: int | None,
+    board_size_px: int = 760,
 ) -> None:
-    """Render an optional square table: public counts, bids, played cards and trump only."""
+    """Render a square table with public scores, card counts, played cards and trump."""
     player_count = len(players)
     if not player_count:
         return
@@ -236,8 +237,13 @@ def render_visual_board(
         color = player_color_hex(player_record.get("color"))
         bid = state.get("bids", {}).get(player, "—")
         tricks = state.get("tricks", {}).get(player, 0)
+        score = state.get("scores", {}).get(player, 0)
         card_count = len(hands.get(str(index), []))
-        backs = "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
+        backs = (
+            '<span class="fb-board-own-hand-note">YOUR HAND BELOW</span>'
+            if index == viewer_index
+            else "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
+        )
         markers = []
         if index == leader_index:
             markers.append("LEAD")
@@ -250,7 +256,8 @@ def render_visual_board(
         )
         seat_markup.append(
             f'<div class="fb-board-seat" style="left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color}">'
-            f'<div class="fb-board-player">{html.escape(player)}</div>'
+            f'<div class="fb-board-player">{html.escape(player)}'
+            f'<span class="fb-board-score">Score {html.escape(str(score))}</span></div>'
             f'<div class="fb-board-stats">Bid <b>{html.escape(str(bid))}</b> · Tricks '
             f"<b>{html.escape(str(tricks))}</b></div>"
             f'<div class="fb-board-backs" aria-label="{card_count} cards remaining">'
@@ -293,7 +300,7 @@ def render_visual_board(
     st.markdown(
         """
         <style>
-        .fb-board { position:relative; width:100%; max-width:760px; aspect-ratio:1 / 1;
+        .fb-board { position:relative; width:100%; max-width:BOARD_SIZEpx; aspect-ratio:1 / 1;
             margin:8px auto 12px; overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
             background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
             box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
@@ -303,7 +310,9 @@ def render_visual_board(
             width:clamp(94px, 25%, 150px); box-sizing:border-box; text-align:center;
             background:#092c21e8; border:2px solid; border-radius:11px; padding:5px 6px;
             box-shadow:0 2px 7px #0007; font-size:var(--fb-seat-font); line-height:1.2; }
-        .fb-board-player { font-weight:800; overflow-wrap:anywhere; color:#fff; }
+        .fb-board-player { display:flex; flex-wrap:wrap; justify-content:center; gap:2px 6px;
+            font-weight:800; overflow-wrap:anywhere; color:#fff; }
+        .fb-board-score { font-weight:650; font-size:.92em; color:#dcefe5; }
         .fb-board-stats { margin-top:3px; color:#f2f6f3; white-space:nowrap; }
         .fb-board-backs { display:flex; justify-content:center; align-items:center; margin:5px auto 2px;
             min-height:24px; }
@@ -311,6 +320,8 @@ def render_visual_board(
             margin-left:-7px; border:1px solid #e8eef6; border-radius:3px;
             background:repeating-linear-gradient(45deg,#164d7d 0 3px,#f1f4fa 3px 4px); }
         .fb-board-card-back:first-child { margin-left:0; }
+        .fb-board-own-hand-note { color:#fff2bd; font-size:.58rem; font-weight:900;
+            letter-spacing:.04em; padding:4px 2px; }
         .fb-board-card-count { margin-left:5px; font-size:.72rem; font-weight:750; color:#fff; }
         .fb-board-markers { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }
         .fb-board-marker { background:#f4e7bd; color:#382b13; border-radius:4px;
@@ -347,7 +358,7 @@ def render_visual_board(
             .fb-board-card-back { width:12px; flex-basis:12px; margin-left:-6px; }
         }
         </style>
-        """.replace("TRUMP_INK", trump_ink)
+        """.replace("TRUMP_INK", trump_ink).replace("BOARD_SIZE", str(int(board_size_px)))
         + f'<div class="fb-board" style="--fb-seat-font:{seat_font}">'
         + "".join(seat_markup)
         + "".join(played_markup)
@@ -359,9 +370,365 @@ def render_visual_board(
         unsafe_allow_html=True,
     )
     st.caption(
-        "Your seat is at the bottom. Players are arranged clockwise; face-up cards show the current trick. "
+        "Your seat is at the bottom. Your hand and controls appear immediately below the board. "
+        "Players are arranged clockwise; face-up cards show the current trick. "
         "Other players' hands are shown only as card backs and counts."
     )
+
+
+def render_hand_and_actions(
+    code: str,
+    name: str,
+    state: dict,
+    players: list[str],
+    player_index: int,
+    round_no: int,
+    is_host: bool,
+    store: OnlineRoomStore,
+    compact_hand: bool = False,
+) -> None:
+    """Render the viewer's private hand and the action controls immediately below it."""
+    with st.container(border=True):
+        st.markdown("### Your hand")
+        hand_cards = sorted(
+            [
+                Card(Suit(suit), int(rank))
+                for suit, rank in state.get("hands", {}).get(str(player_index), [])
+            ],
+            key=lambda card: (list(Suit).index(card.suit), card.rank),
+        )
+        can_play = state["status"] == "playing" and state.get("current_turn") == player_index
+        if state["status"] in {"bidding", "bids_review", "playing", "round_review"}:
+            if can_play:
+                led_suit = Suit(state["trick_plays"][0]["suit"]) if state["trick_plays"] else None
+                allowed = legal_cards(hand_cards, led_suit)
+                selected_key = f"selected_play_card_{code}_{player_index}"
+                selected_tuple = st.session_state.get(selected_key)
+                selected_card = (
+                    Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
+                    if selected_tuple
+                    else None
+                )
+                if selected_card not in hand_cards or selected_card not in allowed:
+                    selected_card = None
+                    st.session_state.pop(selected_key, None)
+                newly_selected = render_hand_cards(
+                    hand_cards,
+                    compact=compact_hand,
+                    clickable=True,
+                    allowed_cards=allowed,
+                    key_prefix=f"play_card_{code}",
+                    selected_card=selected_card,
+                )
+                if newly_selected is not None:
+                    st.session_state[selected_key] = (
+                        newly_selected.suit.value,
+                        newly_selected.rank,
+                    )
+                    st.rerun()
+                selected_tuple = st.session_state.get(selected_key)
+                if selected_tuple:
+                    selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
+                    action_col, clear_col = st.columns(2)
+                    with action_col:
+                        submit_card = st.button(
+                            "Submit card",
+                            type="primary",
+                            use_container_width=True,
+                            key=f"submit_card_{code}_{player_index}",
+                        )
+                    with clear_col:
+                        clear_card = st.button(
+                            "Clear selection",
+                            use_container_width=True,
+                            key=f"clear_card_{code}_{player_index}",
+                        )
+                    if clear_card:
+                        st.session_state.pop(selected_key, None)
+                        st.rerun()
+                    if submit_card:
+                        try:
+                            store.play_card(
+                                code, name, selected_card.suit.value, selected_card.rank
+                            )
+                            st.session_state.pop(selected_key, None)
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+            else:
+                st.session_state.pop(f"selected_play_card_{code}_{player_index}", None)
+                render_hand_cards(hand_cards, compact=compact_hand)
+        else:
+            st.caption("Your cards will appear here when the next hand is dealt.")
+
+        if state["status"] == "bidding":
+            bid_index = state["bid_order"][state["bid_turn"]]
+            current_bidder = players[bid_index]
+            if current_bidder == name:
+                if player_index == int(state.get("dealer_index", 0)):
+                    bids_from_others = sum(
+                        int(value)
+                        for player, value in state.get("bids", {}).items()
+                        if player != name
+                    )
+                    forbidden_bid = round_no - bids_from_others
+                    if 0 <= forbidden_bid <= round_no:
+                        st.warning(f"Dealer restriction: you cannot bid {forbidden_bid}.")
+                    else:
+                        st.info(f"Dealer: you may bid any number from 0 to {round_no}.")
+                bid = st.number_input(
+                    "Your bid",
+                    min_value=0,
+                    max_value=round_no,
+                    step=1,
+                    key=f"bid_{state['round_index']}_{name}",
+                )
+                if st.button("Submit bid", type="primary", key=f"submit_bid_{code}_{name}"):
+                    try:
+                        store.submit_bid(code, name, int(bid))
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+            else:
+                st.info(f"Waiting for {current_bidder} to bid.")
+        elif state["status"] == "bids_review":
+            st.info("Bids are locked for review. Only the host can authorize corrections.")
+            if is_host:
+                st.write("**Review all bids before card play begins.**")
+                correction_player = st.selectbox(
+                    "Select a player whose bid needs correcting",
+                    ["No correction"] + players,
+                    key=f"bid_correction_player_{state['round_index']}",
+                )
+                if correction_player != "No correction":
+                    revised_bid = st.number_input(
+                        f"{correction_player}'s corrected bid",
+                        min_value=0,
+                        max_value=round_no,
+                        value=int(state["bids"][correction_player]),
+                        step=1,
+                        key=f"review_bid_{state['round_index']}_{correction_player}",
+                    )
+                    if st.button(
+                        "Save authorized bid correction",
+                        key=f"save_bid_correction_{code}_{state['round_index']}",
+                    ):
+                        try:
+                            store.correct_bid(code, name, correction_player, int(revised_bid))
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+                if st.button(
+                    "All bids good — start playing",
+                    type="primary",
+                    key=f"confirm_bids_{code}_{state['round_index']}",
+                ):
+                    try:
+                        store.confirm_bids(code, name)
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+            else:
+                st.info("Waiting for the host to confirm the bids or request a correction.")
+        elif state["status"] == "playing":
+            if state["current_turn"] != player_index:
+                st.info(f"Waiting for {players[state['current_turn']]} to play.")
+            else:
+                st.caption("Select a legal card above, then submit it.")
+        elif state["status"] == "round_review":
+            st.info("All cards have been played. The host reviews the trick totals.")
+            if is_host:
+                st.caption(
+                    "Correct any player's total if needed; totals must still add up to the round size."
+                )
+                for player in players:
+                    corrected = st.number_input(
+                        f"{player} tricks",
+                        min_value=0,
+                        max_value=round_no,
+                        value=int(state["tricks"][player]),
+                        step=1,
+                        key=f"trick_review_{state['round_index']}_{player}",
+                    )
+                    if st.button(
+                        f"Save {player}'s trick correction",
+                        key=f"save_trick_{code}_{state['round_index']}_{player}",
+                    ):
+                        try:
+                            store.correct_trick_count(code, name, player, int(corrected))
+                            st.rerun()
+                        except ValueError as exc:
+                            st.error(str(exc))
+                if st.button(
+                    "All trick counts good — score round",
+                    type="primary",
+                    key=f"finalize_tricks_{code}_{state['round_index']}",
+                ):
+                    try:
+                        store.finalize_round(code, name)
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+            else:
+                st.info("Waiting for the host to confirm the trick totals.")
+
+
+def render_player_table(
+    state: dict,
+    players: list[str],
+    leader_index: int,
+    active_index: int | None,
+    current_winner: int | None,
+    current_plays: list[dict],
+) -> None:
+    """Render the original grouped table with columns sized to their content."""
+    st.markdown("### Player table")
+    st.caption(
+        "WILL WIN means the player currently holds the highest card in the trick being played; "
+        "it is not a prediction of their final game result. Markers can appear together."
+    )
+    player_order = [(leader_index + offset) % len(players) for offset in range(len(players))]
+    latest_trick = state["trick_history"][-1] if state["trick_history"] else None
+    current_by_player = {play["player_index"]: play for play in current_plays}
+    last_by_player = (
+        {play["player_index"]: play for play in latest_trick["plays"]} if latest_trick else {}
+    )
+    last_leader = latest_trick["plays"][0]["player_index"] if latest_trick else None
+    last_winner = (
+        next(
+            (
+                play["player_index"]
+                for play in latest_trick["plays"]
+                if play["player"] == latest_trick["winner"]
+            ),
+            None,
+        )
+        if latest_trick
+        else None
+    )
+
+    def card_value(card_play):
+        if not card_play:
+            return '<span class="fb-current-card fb-current-empty">—</span>'
+        card = Card(Suit(card_play["suit"]), int(card_play["rank"]))
+        ink_class = (
+            "fb-current-red" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "fb-current-black"
+        )
+        return f'<span class="fb-current-card {ink_class}">{html.escape(card_label(card))}</span>'
+
+    headers = [
+        "Player",
+        "Cumulative score",
+        "Bid called",
+        "Tricks won",
+        "Current card",
+        "Current markers",
+        "Last trick card",
+        "Last trick markers",
+    ]
+    html_rows = [
+        """<style>
+        .fb-player-table-wrap { width:100%; overflow-x:auto; }
+        .fb-player-table { display:inline-table; width:max-content; min-width:0;
+            max-width:none; border-collapse:collapse; font-size:.92rem;
+            color:var(--text-color); }
+        .fb-player-table th,.fb-player-table td { white-space:nowrap; }
+        .fb-current-card { display:inline-block; min-width:42px; text-align:center;
+            padding:2px 6px; border-radius:6px; font-size:1.08rem; font-weight:850;
+            border:1px solid #7e8792; }
+        .fb-current-black { color:#fff !important; background:#303740 !important;
+            border-color:#9da7b3; }
+        .fb-current-red { color:#fff !important; background:#8d2936 !important;
+            border-color:#d78b94; }
+        .fb-current-empty { color:var(--text-color); background:var(--secondary-background-color); }
+        </style>
+        <div class="fb-player-table-wrap"><table class="fb-player-table">""",
+        '<thead><tr style="background:var(--secondary-background-color)">',
+        '<th colspan="1" style="padding:9px;text-align:left;border-bottom:3px solid var(--text-color)">1 · Player</th>',
+        '<th colspan="3" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">2 · Cumulative score + Bid + Tricks</th>',
+        '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">3 · Current card played + Current markers</th>',
+        '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">4 · Last trick card + markers</th>',
+        "</tr><tr>",
+    ]
+    for col_index, heading in enumerate(headers):
+        separator = "border-left:3px solid var(--text-color);" if col_index in (1, 4, 6) else ""
+        html_rows.append(
+            f'<th style="padding:7px;text-align:left;border-bottom:1px solid var(--text-color);{separator}">{heading}</th>'
+        )
+    html_rows.append("</tr></thead><tbody>")
+    for index in player_order:
+        player = players[index]
+        player_record = state["players"][index]
+        color = player_color_hex(player_record.get("color"))
+        current_play = current_by_player.get(index)
+        last_play = last_by_player.get(index)
+        current_markers = []
+        if index == leader_index:
+            current_markers.append("LEAD")
+        if index == active_index:
+            current_markers.append("TURN")
+        if index == current_winner:
+            current_markers.append("WILL WIN")
+        last_markers = []
+        if index == last_leader:
+            last_markers.append("LED")
+        if index == last_winner:
+            last_markers.append("WON")
+        values = [
+            f'<span style="font-weight:700;color:{color}">{html.escape(player)}</span>',
+            str(state["scores"].get(player, 0)),
+            str(state["bids"].get(player, "—")),
+            str(state["tricks"].get(player, 0)),
+            card_value(current_play),
+            " · ".join(current_markers) or "—",
+            card_value(last_play),
+            " · ".join(last_markers) or "—",
+        ]
+        html_rows.append("<tr>")
+        for col_index, value in enumerate(values):
+            separator = "border-left:3px solid var(--text-color);" if col_index in (1, 4, 6) else ""
+            html_rows.append(
+                f'<td style="padding:8px;border-bottom:1px solid var(--text-color);{separator}">{value}</td>'
+            )
+        html_rows.append("</tr>")
+    html_rows.append("</tbody></table></div>")
+    st.markdown("".join(html_rows), unsafe_allow_html=True)
+
+
+def render_round_feedback_and_history(
+    state: dict, players: list[str], round_no: int, current_plays: list[dict]
+) -> None:
+    """Show bid balance and a reviewable ordered history of cards played this round."""
+    if state["status"] != "bidding":
+        bid_total = sum(int(value) for value in state["bids"].values())
+        difference = bid_total - round_no
+        if difference > 0:
+            st.info(
+                f"Overcalled by {difference}: bids total {bid_total}, but only {round_no} trick(s) are available."
+            )
+        elif difference < 0:
+            st.info(
+                f"Undercalled by {abs(difference)}: bids total {bid_total}, but only {round_no} trick(s) are available."
+            )
+        else:
+            st.info("Exactly called: total bids match the number of available tricks.")
+    completed_tricks = state["trick_history"]
+    if completed_tricks or current_plays:
+        card_count = sum(len(trick["plays"]) for trick in completed_tricks) + len(current_plays)
+        with st.expander(f"All cards played this round ({card_count} cards)", expanded=False):
+            for number, trick in enumerate(completed_tricks, 1):
+                lead_name = trick["plays"][0]["player"] if trick["plays"] else "—"
+                st.markdown(
+                    f"**Trick {number} · Led by {html.escape(lead_name)} · Won by {html.escape(trick['winner'])}**"
+                )
+                render_play_sequence(trick["plays"])
+            if current_plays:
+                st.markdown(
+                    f"**Current trick · {len(current_plays)} of {len(players)} cards played**"
+                )
+                render_play_sequence(current_plays)
+    else:
+        st.caption("No cards have been played in this round yet.")
 
 
 # Optional private-repository backup settings are stored in Streamlit Secrets.
@@ -384,12 +751,36 @@ else:
     )
 
 
+def render_fit_table(rows: list[dict]) -> None:
+    """Render a compact content-width table with horizontal overflow when needed."""
+    if not rows:
+        return
+    headers = list(rows[0])
+    parts = [
+        "<style>.fb-fit-table-wrap{max-width:100%;overflow-x:auto}"
+        ".fb-fit-table{display:inline-table;width:max-content;max-width:none;"
+        "border-collapse:collapse;color:var(--text-color)}"
+        ".fb-fit-table th,.fb-fit-table td{white-space:nowrap;padding:7px 10px;"
+        "border-bottom:1px solid var(--text-color)}</style>",
+        '<div class="fb-fit-table-wrap"><table class="fb-fit-table">',
+        '<thead><tr style="background:var(--secondary-background-color)">',
+    ]
+    parts.extend(f"<th>{html.escape(str(header))}</th>" for header in headers)
+    parts.append("</tr></thead><tbody>")
+    for row in rows:
+        parts.append("<tr>")
+        parts.extend(f"<td>{html.escape(str(row.get(header, '')))}</td>" for header in headers)
+        parts.append("</tr>")
+    parts.append("</tbody></table></div>")
+    st.markdown("".join(parts), unsafe_allow_html=True)
+
+
 @st.dialog("Current scores")
 def show_scores(scores: dict, dealer: str, round_results: list[dict]):
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     unique_scores = sorted({score for _, score in ordered}, reverse=True)
     ranks = {score: index + 1 for index, score in enumerate(unique_scores)}
-    st.table(
+    render_fit_table(
         [{"Rank": ranks[score], "Player": player, "Score": score} for player, score in ordered]
     )
     st.caption(f"Dealer: {dealer}")
@@ -397,7 +788,7 @@ def show_scores(scores: dict, dealer: str, round_results: list[dict]):
         with st.expander("Round-by-round scores", expanded=True):
             for result in round_results:
                 st.markdown(f"**Round {result['round']}**")
-                st.table(
+                render_fit_table(
                     [
                         {
                             "Player": player,
@@ -549,43 +940,59 @@ def render_landing_page():
                 st.error("Room, username or PIN is incorrect, or the lobby is full.")
     else:
         st.subheader("Reconnect to an existing game")
-        st.caption(
-            "Use the room code and the same username/PIN you used before. "
-            "Your hand and the shared game state are restored from the room."
-        )
-        with st.form("reconnect_room"):
-            reconnect_code = st.text_input("Room code").strip().upper()
-            reconnect_name = clean_player_name(st.text_input("Your username"))
-            reconnect_pin = st.text_input(
-                "Player PIN (leave blank if PINs are disabled)", type="password"
-            )
-            reconnect = st.form_submit_button("Reconnect", type="primary")
-        if reconnect:
-            room = store.load(reconnect_code)
-            matching_player = next(
+        reconnectable_rooms = store.list_reconnectable_rooms()
+        if not reconnectable_rooms:
+            st.info("There are no unfinished rooms available to reconnect to.")
+        else:
+            room_labels = {
                 (
-                    player
-                    for player in (room or {}).get("players", [])
-                    if player["name"].casefold() == reconnect_name.casefold()
-                ),
-                None,
+                    f"{room['code']} · {room['status'].replace('_', ' ').title()} · "
+                    f"{len(room['players'])} player(s) · {room['game_mode'].replace('_', ' ')}"
+                ): room["code"]
+                for room in reconnectable_rooms
+            }
+            selected_room_label = st.selectbox(
+                "Choose an available game",
+                list(room_labels),
+                key="reconnect_room_choice",
             )
-            if matching_player and store.authenticate(
-                reconnect_code, matching_player["name"], reconnect_pin
-            ):
-                if (
-                    room.get("game_mode", "online") != "online"
-                    and matching_player["name"] != room["players"][0]["name"]
-                ):
-                    st.error("Local games are controlled by the host on the shared computer.")
+            reconnect_code = room_labels[selected_room_label]
+            reconnect_room = store.load(reconnect_code)
+            room_players = [player["name"] for player in reconnect_room["players"]]
+            with st.form("reconnect_existing_player"):
+                reconnect_name = st.selectbox(
+                    "Choose your existing username",
+                    room_players,
+                    key=f"reconnect_player_{reconnect_code}",
+                )
+                matching_player = next(
+                    player
+                    for player in reconnect_room["players"]
+                    if player["name"] == reconnect_name
+                )
+                if matching_player.get("pin_enabled", True):
+                    reconnect_pin = st.text_input("Your existing player PIN", type="password")
                 else:
-                    st.session_state.update(
-                        room_code=reconnect_code,
-                        player_name=matching_player["name"],
-                    )
-                    st.rerun()
-            else:
-                st.error("Room, username or PIN is incorrect. Check your details and try again.")
+                    reconnect_pin = ""
+                    st.caption("This player does not have PIN protection enabled.")
+                reconnect = st.form_submit_button("Reconnect", type="primary")
+            if reconnect:
+                if store.authenticate(reconnect_code, reconnect_name, reconnect_pin):
+                    if (
+                        reconnect_room.get("game_mode", "online") != "online"
+                        and reconnect_name != reconnect_room["players"][0]["name"]
+                    ):
+                        st.error(
+                            "Local games can only be reopened by the host on the shared computer."
+                        )
+                    else:
+                        st.session_state.update(
+                            room_code=reconnect_code,
+                            player_name=reconnect_name,
+                        )
+                        st.rerun()
+                else:
+                    st.error("The PIN is incorrect. Choose the player name you originally used.")
 
 
 def is_mobile_client() -> bool:
@@ -659,7 +1066,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
                 "Tricks won": state.get("tricks", {}).get(player, "—"),
             }
         )
-    st.dataframe(rows, hide_index=True, use_container_width=True)
+    render_fit_table(rows)
     if not is_host:
         st.info("The host enters and confirms the physical game's scores on this shared device.")
         return
@@ -944,7 +1351,7 @@ def render_room(code: str, name: str):
         ordered = sorted(state["scores"].items(), key=lambda item: item[1], reverse=True)
         unique_scores = sorted(set(state["scores"].values()), reverse=True)
         ranks = {score: index + 1 for index, score in enumerate(unique_scores)}
-        st.table(
+        render_fit_table(
             [{"Rank": ranks[score], "Player": player, "Score": score} for player, score in ordered]
         )
         if is_host and not state.get("history_saved") and st.button("Save game to player records"):
@@ -974,451 +1381,180 @@ def render_room(code: str, name: str):
     round_no = state["round_sequence"][state["round_index"]]
     up_rounds = state["end_round"] - state["start_round"] + 1
     direction = "UP" if state["round_index"] < up_rounds else "DOWN"
-    toolbar_left, toolbar_right = st.columns([3, 1])
     mobile_client = is_mobile_client()
+    player_index = players.index(name)
+
+    active_index = None
+    if state["status"] == "bidding":
+        active_index = state["bid_order"][state["bid_turn"]]
+        turn_summary = f"Next bid: {players[active_index]}"
+    elif state["status"] == "playing":
+        active_index = state["current_turn"]
+        turn_summary = f"Current turn: {players[active_index]}"
+    else:
+        turn_summary = f"Phase: {state['status'].replace('_', ' ').title()}"
+    score_summary = " · ".join(f"{player}: {state['scores'].get(player, 0)}" for player in players)
+    toolbar_left, toolbar_right = st.columns([3, 1])
     with toolbar_left:
-        if mobile_client:
-            mobile_hand_col, mobile_mat_col = st.columns(2)
-            with mobile_hand_col:
-                show_hand_mobile = st.checkbox(
-                    "Your hand", value=True, key=f"mobile_show_hand_v2_{code}"
-                )
-            with mobile_mat_col:
-                show_mat_mobile = st.checkbox("Game mat", value=True, key=f"mobile_show_mat_{code}")
-            if show_hand_mobile and show_mat_mobile:
-                panel_mode = "Mobile both"
-            elif show_hand_mobile:
-                panel_mode = "Hand full panel"
-            elif show_mat_mobile:
-                panel_mode = "Game mat full panel"
-            else:
-                panel_mode = "Mobile neither"
-        else:
-            panel_mode = st.radio(
-                "View",
-                ["Split screen", "Hand full panel", "Game mat full panel"],
-                horizontal=True,
-                key="panel_mode",
-                label_visibility="collapsed",
-            )
-        show_card_faces = st.checkbox(
-            "Show card faces when space allows",
-            value=True,
-            key="show_card_faces",
+        st.subheader(
+            f"Round {state['round_index'] + 1} of {len(state['round_sequence'])} "
+            f"— {round_no} card(s) per player — {direction}"
         )
+        st.caption(f"{turn_summary}  |  Scores — {score_summary}")
     with toolbar_right:
         if st.button("Current scores", use_container_width=True):
             show_scores(state["scores"], players[state["dealer_index"]], state["round_results"])
 
+    view_key = f"game_view_mode_{code}"
+    if view_key not in st.session_state:
+        # Carry the previous visual-board selection into the new three-layout selector.
+        previous_mat_view = st.session_state.get(f"game_mat_view_{code}", "Player table")
+        st.session_state[view_key] = (
+            "Visual game mat"
+            if previous_mat_view == "Visual board"
+            else "Split screen: hand + table"
+        )
+    view_options = [
+        "Visual game mat",
+        "Split screen: hand + game mat",
+        "Split screen: hand + table",
+    ]
+    st.checkbox("Show card faces when space allows", value=True, key=f"show_card_faces_{code}")
+    if mobile_client:
+        view_mode = st.selectbox("Game layout", view_options, key=view_key)
+    else:
+        view_mode = st.radio(
+            "Game layout",
+            view_options,
+            horizontal=True,
+            key=view_key,
+            label_visibility="collapsed",
+        )
+
+    board_size_px = 1000
+    if view_mode in {"Visual game mat", "Split screen: hand + game mat"}:
+        board_size_px = st.slider(
+            "Visual game mat size",
+            min_value=420,
+            max_value=1400,
+            value=1000,
+            step=20,
+            key=f"visual_board_size_{code}",
+            help="Sets the board's maximum width. It automatically fits smaller screens and split panels.",
+        )
+
     ratio = 50
-    if panel_mode == "Split screen":
+    split_mode = view_mode.startswith("Split screen:")
+    if split_mode and not mobile_client:
         ratio = st.slider(
-            "Resize panels — hand / game mat",
+            "Resize panels — hand / game view",
             min_value=25,
             max_value=75,
             value=50,
             step=5,
-            help="Choose how much horizontal space each panel receives.",
-            key="panel_ratio",
+            key=f"panel_ratio_{code}",
+            help="Choose how much horizontal space the hand and game view receive.",
         )
 
-    st.subheader(
-        f"Round {state['round_index'] + 1} of {len(state['round_sequence'])} "
-        f"— {round_no} card(s) per player — {direction}"
+    current_plays = state["trick_plays"]
+    current_winner = (
+        trick_winner(
+            [
+                (play["player_index"], Card(Suit(play["suit"]), int(play["rank"])))
+                for play in current_plays
+            ],
+            Suit(state["trump_suit"]),
+        )
+        if current_plays
+        else None
     )
-    if state["status"] == "bidding":
-        next_player = players[state["bid_order"][state["bid_turn"]]]
-        turn_summary = f"Next bid: {next_player}"
-    elif state["status"] == "playing":
-        turn_summary = f"Current turn: {players[state['current_turn']]}"
+
+    def render_hand_panel(compact_hand: bool = False):
+        render_hand_and_actions(
+            code=code,
+            name=name,
+            state=state,
+            players=players,
+            player_index=player_index,
+            round_no=round_no,
+            is_host=is_host,
+            store=store,
+            compact_hand=compact_hand,
+        )
+
+    def render_visual_panel():
+        render_visual_board(
+            state,
+            players,
+            player_index,
+            active_index,
+            current_winner,
+            board_size_px=board_size_px,
+        )
+
+    def render_table_panel():
+        leader_index = state["leader_index"]
+        trump_suit, trump_rank = state["trump_card"]
+        trump_card = Card(Suit(trump_suit), int(trump_rank))
+        trump_col, trick_col = st.columns([1, 3], vertical_alignment="center")
+        with trump_col:
+            st.markdown("**Trump card**")
+            render_hand_cards(
+                [trump_card],
+                compact=not st.session_state.get(f"show_card_faces_{code}", True),
+            )
+        with trick_col:
+            render_play_sequence(current_plays, "Cards played this trick — in play order")
+            if current_winner is not None:
+                st.caption(f"Currently winning this trick: {players[current_winner]}")
+        st.write(f"**Led by:** {players[leader_index]}")
+        if active_index is not None:
+            phase_label = "Bid turn" if state["status"] == "bidding" else "Current turn"
+            st.write(f"**{phase_label}:** {players[active_index]}")
+        else:
+            st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
+        render_player_table(
+            state, players, leader_index, active_index, current_winner, current_plays
+        )
+
+    if view_mode == "Visual game mat":
+        # Full-width board mode: the private hand and all actions sit directly below the mat.
+        render_visual_panel()
+        render_hand_panel(compact_hand=not st.session_state.get(f"show_card_faces_{code}", True))
+    elif view_mode == "Split screen: hand + game mat":
+        if mobile_client:
+            render_hand_panel(
+                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True)
+            )
+            render_visual_panel()
+        else:
+            hand_col, game_col = st.columns([ratio, 100 - ratio], gap="medium")
+            with hand_col:
+                render_hand_panel(
+                    compact_hand=(
+                        ratio < 45 or not st.session_state.get(f"show_card_faces_{code}", True)
+                    )
+                )
+            with game_col:
+                render_visual_panel()
     else:
-        turn_summary = f"Phase: {state['status'].replace('_', ' ').title()}"
-    score_summary = " · ".join(f"{player}: {state['scores'].get(player, 0)}" for player in players)
-    st.caption(f"{turn_summary}  |  Scores — {score_summary}")
-
-    player_index = players.index(name)
-    hand_col, mat_col = (None, None)
-    if panel_mode == "Split screen":
-        hand_col, mat_col = st.columns([ratio, 100 - ratio], gap="medium")
-    elif panel_mode == "Mobile both":
-        hand_col, mat_col = st.container(), st.container()
-    elif panel_mode == "Hand full panel":
-        hand_col = st.container()
-    elif panel_mode == "Game mat full panel":
-        mat_col = st.container()
-    else:
-        st.info("Select Your hand, Game mat, or both to display a panel.")
-
-    if hand_col is not None:
-        with hand_col:
-            st.markdown("## Your hand")
-            if state.get("hands") and state["status"] in {
-                "bidding",
-                "bids_review",
-                "playing",
-                "round_review",
-            }:
-                hand_cards = sorted(
-                    [
-                        Card(Suit(suit), int(rank))
-                        for suit, rank in state["hands"][str(player_index)]
-                    ],
-                    key=lambda card: (list(Suit).index(card.suit), card.rank),
-                )
-                st.markdown("**Cards in your hand**")
-                narrow_panel = panel_mode == "Split screen" and ratio < 45
-                compact_hand = not show_card_faces or narrow_panel
-                can_play = state["status"] == "playing" and state["current_turn"] == player_index
-                if can_play:
-                    led_suit = (
-                        Suit(state["trick_plays"][0]["suit"]) if state["trick_plays"] else None
-                    )
-                    allowed = legal_cards(hand_cards, led_suit)
-                    selected_key = f"selected_play_card_{code}_{player_index}"
-                    selected_tuple = st.session_state.get(selected_key)
-                    selected_card = (
-                        Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
-                        if selected_tuple
-                        else None
-                    )
-                    if selected_card not in hand_cards or selected_card not in allowed:
-                        selected_card = None
-                        st.session_state.pop(selected_key, None)
-                    newly_selected = render_hand_cards(
-                        hand_cards,
-                        compact=compact_hand,
-                        clickable=True,
-                        allowed_cards=allowed,
-                        key_prefix="play_card",
-                        selected_card=selected_card,
-                    )
-                    if newly_selected is not None:
-                        st.session_state[selected_key] = (
-                            newly_selected.suit.value,
-                            newly_selected.rank,
-                        )
-                        st.rerun()
-                    selected_tuple = st.session_state.get(selected_key)
-                    if selected_tuple:
-                        selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
-                        action_col, clear_col = st.columns(2)
-                        with action_col:
-                            submit_card = st.button(
-                                "Submit card", type="primary", use_container_width=True
-                            )
-                        with clear_col:
-                            clear_card = st.button("Clear selection", use_container_width=True)
-                        if clear_card:
-                            st.session_state.pop(selected_key, None)
-                            st.rerun()
-                        if submit_card:
-                            try:
-                                store.play_card(
-                                    code, name, selected_card.suit.value, selected_card.rank
-                                )
-                                st.session_state.pop(selected_key, None)
-                                st.rerun()
-                            except ValueError as exc:
-                                st.error(str(exc))
-                else:
-                    st.session_state.pop(f"selected_play_card_{code}_{player_index}", None)
-                    render_hand_cards(hand_cards, compact=compact_hand)
-            if state["status"] == "bidding":
-                bid_index = state["bid_order"][state["bid_turn"]]
-                current_bidder = players[bid_index]
-                if current_bidder == name:
-                    bid = st.number_input(
-                        "Your bid",
-                        min_value=0,
-                        max_value=round_no,
-                        step=1,
-                        key=f"bid_{state['round_index']}_{name}",
-                    )
-                    if st.button("Submit bid", type="primary"):
-                        try:
-                            store.submit_bid(code, name, int(bid))
-                            st.rerun()
-                        except ValueError as exc:
-                            st.error(str(exc))
-                else:
-                    st.info(f"Waiting for {current_bidder} to bid.")
-            elif state["status"] == "bids_review":
-                st.info("Bids are locked for review. Only the host can authorize corrections.")
-                if is_host:
-                    st.write("**Review all bids before card play begins.**")
-                    correction_player = st.selectbox(
-                        "Select a player whose bid needs correcting",
-                        ["No correction"] + players,
-                        key=f"bid_correction_player_{state['round_index']}",
-                    )
-                    if correction_player != "No correction":
-                        revised_bid = st.number_input(
-                            f"{correction_player}'s corrected bid",
-                            min_value=0,
-                            max_value=round_no,
-                            value=int(state["bids"][correction_player]),
-                            step=1,
-                            key=f"review_bid_{state['round_index']}_{correction_player}",
-                        )
-                        if st.button("Save authorized bid correction"):
-                            try:
-                                store.correct_bid(code, name, correction_player, int(revised_bid))
-                                st.rerun()
-                            except ValueError as exc:
-                                st.error(str(exc))
-                    if st.button("All bids good — start playing", type="primary"):
-                        try:
-                            store.confirm_bids(code, name)
-                            st.rerun()
-                        except ValueError as exc:
-                            st.error(str(exc))
-                else:
-                    st.info("Waiting for the host to confirm the bids or request a correction.")
-            elif state["status"] == "playing":
-                if state["current_turn"] != player_index:
-                    st.info(f"Waiting for {players[state['current_turn']]} to play.")
-                else:
-                    st.caption("Select one of the enabled cards above to play it.")
-            elif state["status"] == "round_review":
-                st.info("All cards have been played. The host reviews the trick totals.")
-                if is_host:
-                    st.caption(
-                        "Correct any player's total if needed; totals must still add up to the round size."
-                    )
-                    for player in players:
-                        corrected = st.number_input(
-                            f"{player} tricks",
-                            min_value=0,
-                            max_value=round_no,
-                            value=int(state["tricks"][player]),
-                            step=1,
-                            key=f"trick_review_{state['round_index']}_{player}",
-                        )
-                        if st.button(
-                            f"Save {player}'s trick correction",
-                            key=f"save_trick_{state['round_index']}_{player}",
-                        ):
-                            try:
-                                store.correct_trick_count(code, name, player, int(corrected))
-                                st.rerun()
-                            except ValueError as exc:
-                                st.error(str(exc))
-                    if st.button("All trick counts good — score round", type="primary"):
-                        try:
-                            store.finalize_round(code, name)
-                            st.rerun()
-                        except ValueError as exc:
-                            st.error(str(exc))
-                else:
-                    st.info("Waiting for the host to confirm the trick totals.")
-
-    if mat_col is not None:
-        with mat_col:
-            st.markdown("## Game mat")
-            st.radio(
-                "Game mat display",
-                ["Player table", "Visual board"],
-                horizontal=True,
-                key=f"game_mat_view_{code}",
-                help="Switch between the detailed player table and a table-style board view.",
+        if mobile_client:
+            render_hand_panel(
+                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True)
             )
-            visual_board = (
-                st.session_state.get(f"game_mat_view_{code}", "Player table") == "Visual board"
-            )
-            leader_index = state["leader_index"]
-            active_index = None
-            if state["status"] == "bidding":
-                active_index = state["bid_order"][state["bid_turn"]]
-            elif state["status"] == "playing":
-                active_index = state["current_turn"]
-
-            current_plays = state["trick_plays"]
-            current_winner = (
-                trick_winner(
-                    [
-                        (play["player_index"], Card(Suit(play["suit"]), int(play["rank"])))
-                        for play in current_plays
-                    ],
-                    Suit(state["trump_suit"]),
+            render_table_panel()
+        else:
+            hand_col, game_col = st.columns([ratio, 100 - ratio], gap="medium")
+            with hand_col:
+                render_hand_panel(
+                    compact_hand=(
+                        ratio < 45 or not st.session_state.get(f"show_card_faces_{code}", True)
+                    )
                 )
-                if current_plays
-                else None
-            )
+            with game_col:
+                render_table_panel()
 
-            trump_suit, trump_rank = state["trump_card"]
-            trump_card = Card(Suit(trump_suit), int(trump_rank))
-            trump_col, trick_col = st.columns([1, 3], vertical_alignment="center")
-            with trump_col:
-                st.markdown("**Trump card**")
-                render_hand_cards([trump_card], compact=not show_card_faces)
-            with trick_col:
-                render_play_sequence(current_plays, "Cards played this trick — in play order")
-                if current_winner is not None:
-                    st.caption(f"Currently winning this trick: {players[current_winner]}")
-
-            st.write(f"**Led by:** {players[leader_index]}")
-            if active_index is not None:
-                phase_label = "Bid turn" if state["status"] == "bidding" else "Current turn"
-                st.write(f"**{phase_label}:** {players[active_index]}")
-            else:
-                st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
-
-            if visual_board:
-                render_visual_board(
-                    state,
-                    players,
-                    player_index,
-                    active_index,
-                    current_winner,
-                )
-            else:
-                # Grouped player table: identity | cumulative/bid/tricks | current trick | last trick.
-                st.markdown("### Player table")
-                st.caption(
-                    "WILL WIN means the player currently holds the highest card in the trick being played; "
-                    "it is not a prediction of their final game result. Markers can appear together."
-                )
-                player_order = [
-                    (leader_index + offset) % len(players) for offset in range(len(players))
-                ]
-                latest_trick = state["trick_history"][-1] if state["trick_history"] else None
-                current_by_player = {play["player_index"]: play for play in current_plays}
-                last_by_player = (
-                    {play["player_index"]: play for play in latest_trick["plays"]}
-                    if latest_trick
-                    else {}
-                )
-                last_leader = latest_trick["plays"][0]["player_index"] if latest_trick else None
-                last_winner = (
-                    next(
-                        (
-                            play["player_index"]
-                            for play in latest_trick["plays"]
-                            if play["player"] == latest_trick["winner"]
-                        ),
-                        None,
-                    )
-                    if latest_trick
-                    else None
-                )
-
-                def suit_color(card_play):
-                    return (
-                        "#e45d6b"
-                        if card_play["suit"] in ("Hearts", "Diamonds")
-                        else "var(--text-color, #202020)"
-                    )
-
-                def played_card(card_play):
-                    if not card_play:
-                        return "—"
-                    return html.escape(
-                        card_label(Card(Suit(card_play["suit"]), int(card_play["rank"])))
-                    )
-
-                headers = [
-                    "Player",
-                    "Cumulative score",
-                    "Bid called",
-                    "Tricks won",
-                    "Current card",
-                    "Current markers",
-                    "Last trick card",
-                    "Last trick markers",
-                ]
-                html_rows = [
-                    '<div style="width:100%;overflow-x:auto">',
-                    '<table style="width:100%;min-width:850px;border-collapse:collapse;font-size:0.92rem;color:var(--text-color)">',
-                    '<thead><tr style="background:var(--secondary-background-color)">',
-                    '<th colspan="1" style="padding:9px;text-align:left;border-bottom:3px solid var(--text-color)">1 · Player</th>',
-                    '<th colspan="3" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">2 · Cumulative score + Bid + Tricks</th>',
-                    '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">3 · Current card played + Current markers</th>',
-                    '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">4 · Last trick card + markers</th>',
-                    "</tr><tr>",
-                ]
-                for col_index, heading in enumerate(headers):
-                    separator = (
-                        "border-left:3px solid var(--text-color);" if col_index in (1, 4, 6) else ""
-                    )
-                    html_rows.append(
-                        f'<th style="padding:7px;text-align:left;border-bottom:1px solid var(--text-color);{separator}">{heading}</th>'
-                    )
-                html_rows.append("</tr></thead><tbody>")
-                for index in player_order:
-                    player = players[index]
-                    player_record = state["players"][index]
-                    color = player_color_hex(player_record.get("color"))
-                    current_play = current_by_player.get(index)
-                    last_play = last_by_player.get(index)
-                    current_markers = []
-                    if index == leader_index:
-                        current_markers.append("LEAD")
-                    if index == active_index:
-                        current_markers.append("TURN")
-                    if index == current_winner:
-                        current_markers.append("WILL WIN")
-                    last_markers = []
-                    if index == last_leader:
-                        last_markers.append("LED")
-                    if index == last_winner:
-                        last_markers.append("WON")
-                    values = [
-                        f'<span style="font-weight:700;color:{color}">{html.escape(player)}</span>',
-                        str(state["scores"].get(player, 0)),
-                        str(state["bids"].get(player, "—")),
-                        str(state["tricks"].get(player, 0)),
-                        f'<span style="font-size:1.15rem;font-weight:800;color:{suit_color(current_play) if current_play else "inherit"}">{played_card(current_play)}</span>',
-                        " · ".join(current_markers) or "—",
-                        f'<span style="font-size:1.15rem;font-weight:800;color:{suit_color(last_play) if last_play else "inherit"}">{played_card(last_play)}</span>',
-                        " · ".join(last_markers) or "—",
-                    ]
-                    html_rows.append("<tr>")
-                    for col_index, value in enumerate(values):
-                        separator = (
-                            "border-left:3px solid var(--text-color);"
-                            if col_index in (1, 4, 6)
-                            else ""
-                        )
-                        html_rows.append(
-                            f'<td style="padding:8px;border-bottom:1px solid var(--text-color);{separator}">{value}</td>'
-                        )
-                    html_rows.append("</tr>")
-                html_rows.append("</tbody></table></div>")
-                st.markdown("".join(html_rows), unsafe_allow_html=True)
-
-            if state["status"] != "bidding":
-                bid_total = sum(int(value) for value in state["bids"].values())
-                difference = bid_total - round_no
-                if difference > 0:
-                    st.info(
-                        f"Overcalled by {difference}: bids total {bid_total}, but only {round_no} trick(s) are available."
-                    )
-                elif difference < 0:
-                    st.info(
-                        f"Undercalled by {abs(difference)}: bids total {bid_total}, but only {round_no} trick(s) are available."
-                    )
-                else:
-                    st.info("Exactly called: total bids match the number of available tricks.")
-
-            completed_tricks = state["trick_history"]
-            if completed_tricks or current_plays:
-                with st.expander(
-                    f"All cards played this round ({sum(len(trick['plays']) for trick in completed_tricks) + len(current_plays)} cards)",
-                    expanded=False,
-                ):
-                    for number, trick in enumerate(completed_tricks, 1):
-                        lead_name = trick["plays"][0]["player"] if trick["plays"] else "—"
-                        st.markdown(
-                            f"**Trick {number} · Led by {html.escape(lead_name)} · Won by {html.escape(trick['winner'])}**"
-                        )
-                        render_play_sequence(trick["plays"])
-                    if current_plays:
-                        st.markdown(
-                            f"**Current trick · {len(current_plays)} of {len(players)} cards played**"
-                        )
-                        render_play_sequence(current_plays)
-            else:
-                st.caption("No cards have been played in this round yet.")
+    render_round_feedback_and_history(state, players, round_no, current_plays)
 
 
 if "room_code" in st.session_state:
