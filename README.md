@@ -3,21 +3,6 @@
 A Python implementation of Farmer's Bridge with a shared game engine and three intended gameplay modes.
 
 
-## To-dos for "Ready"
-
-### First considerations fixes
-
-- [x] Colors show descriptive names, not only hex codes (for example, Crimson Red, Seafoam and Cobalt Blue).
-- [x] Mobile defaults to showing both panels, with **Your hand** checked by default and separate Hand and Game Mat checkboxes; players can select either or both.
-- [x] Card selection displays the rank and suit clearly in the card face.
-- [x] Selecting a card stages it; players can change or clear the selection before pressing **Submit card**.
-- [x] Cards that cannot legally be played remain visible but greyed out and disabled.
-
-### Next
-
-- [x] Highlight the current player independently of the leader: next bidder during bidding, next player during card play.
-- [x] Reconnect to an in-progress game after a browser/device interruption. A player selects **Reconnect to a game**, enters the room code and their existing username/PIN, and resumes the existing session without becoming a duplicate player. Local shared-computer games can be re-opened by the host on the same computer.
-
 
 ### Possible considerations (reviewed)
 
@@ -26,6 +11,7 @@ The player table remains the detailed default, and online players can now switch
 The visual board is a moderate-complexity presentation layer because it reuses the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the existing Player table remains preferable for larger groups and narrow devices. The board adds a more intuitive spatial view but uses more screen space and may need further visual tuning after real-device testing.
 
 A collapsed **All cards played this round** history now groups cards chronologically by trick, showing play order, leader and winner. This makes previously played cards easier to review without keeping a long list permanently open. The trade-off is an additional expander when players want to inspect prior tricks.
+
 
 ## Project layout
 
@@ -39,6 +25,7 @@ A collapsed **All cards played this round** history now groups cards chronologic
 - `cardgame/backup.py`: optional standard-library backup/restore to a separate private GitHub repository.
 - `streamlit_app.py` and `cardgame/online.py`: cross-session room, private hands, bidding, card play, trick calculation and scoring using a shared SQLite room store.
 - `tests/`: unit, component integration and full-game integration tests.
+
 
 ## Requirements and setup
 
@@ -110,11 +97,13 @@ the dev group plus every optional extra into the single `requirements.txt` befor
 each commit, then stages the updated lock and export. Install it once with
 `uv run pre-commit install`.
 
+
 ## Gameplay modes
 
 1. **Physical cards / score entry:** players use a physical deck. The program records bids and each player's total tricks; it does not deal cards or determine trump. This is available through the console interface and through the local score-entry choice in the shared Streamlit lobby.
 2. **Pygame pass-and-play:** the program deals cards, reveals trump, enforces follow-suit and calculates trick winners. It is available from the console entry point or from the local pass-and-play choice in the Streamlit lobby; the latter launches a separate Pygame window on the host computer.
 3. **Online web:** `streamlit_app.py` supports room creation, optional player PINs, separate browser sessions, private hands, bidding, legal card play, trick calculation, a live-refreshing game mat and scores. It uses standard-library SQLite and CSV; see [ONLINE_PLAY.md](ONLINE_PLAY.md) for durable hosting.
+
 
 ## Rules implemented
 
@@ -127,9 +116,11 @@ each commit, then stages the updated lock and export. Install it once with
 - The round schedule is generated once at game creation.
 - Rankings use dense ranking: ties share a rank and the next distinct score increments by one (e.g. [1, 1, 2, 3] and [1, 2, 2, 3, 4]).
 
+
 ## Data
 
 `data/players.csv` stores stable player IDs and usernames. `data/game_history.csv` stores one row per player per game, including date/number, hand-size range, round count, bids, tricks, final score, dense rank and winner flag. Older CSV headers are migrated without discarding rows. These files, SQLite databases and recovery checkpoints are ignored by Git; keep usernames pseudonymous and never commit real player data.
+
 
 ## Documentation
 
@@ -142,6 +133,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [ONLIN
 - Pygame games checkpoint after every card play and trick, so the current hand and partial trick can be restored.
 - Online rooms persist each state transition in SQLite. Players reconnect with their room code, username and (if enabled) PIN.
 - For Streamlit hosting, configure the optional private GitHub backup in `ONLINE_PLAY.md`. It snapshots the SQLite room database and player/history CSV files after changes. This uses Python's standard library; no Postgres or Supabase dependency is required.
+
 
 ### Lobby modes, usernames and player count
 
