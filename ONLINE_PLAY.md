@@ -103,3 +103,8 @@ no separate inert copy. Players select a card from that hand and use the compact
 button beside the cards to submit it. Selecting the chosen card again clears the selection.
 Bidding, bid review, and host trick-review controls are displayed on the same mat beneath
 the hand. Split-screen layouts retain their dedicated hand panel.
+
+
+### Visual game-mat hand sizing and readability
+
+In full Visual game mat mode, the hand heading is intentionally compact. The **Your hand card size** slider appears directly below the board and scales the card dimensions relative to the selected mat size; mobile uses a smaller default card width while retaining the same adjustment control. Selectable cards keep a playing-card aspect ratio and a small checkmark confirms the selected card. Cards that cannot legally be played remain visible but disabled. Status alerts and input controls inside the felt use Streamlit theme colors for readable light/dark-mode contrast. The **Game mat text size** slider scales seat/center labels; boards with more than eight players can scroll horizontally to avoid hiding seat information.

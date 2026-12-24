@@ -4,6 +4,9 @@
 - Host-controlled rematches within the same room: the previous game is saved to history, room players and credentials are retained, the host chooses a new round range and duplicate-maximum setting, and the room returns to an open lobby with fresh zeroed scores.
 - Lobby players can leave before the next start; the host can remove players, and new players can join while the rematch lobby remains open.
 - The full visual game mat now displays the actual playable hand and phase inputs on the felt surface; a compact checkmark beside the cards submits the selected play, and tapping the selected card again clears it.
+- Added an adjustable hand-card-size slider below the board, with card dimensions scaled against the board size and responsive defaults for desktop and mobile.
+- Interactive cards now retain a playing-card face and aspect ratio instead of stretching into wide buttons; illegal cards remain visible but disabled/greyed out.
+- Added a game-mat text-size slider and horizontal board scrolling for larger player counts; reduced the hand heading size and styled phase/status alerts and inputs with theme-aware foreground/background colors.
 
 ### Fixed
 - Refresh local Pygame room inactivity timestamps alongside per-card/per-trick recovery checkpoints so an active local game is not treated as abandoned.
