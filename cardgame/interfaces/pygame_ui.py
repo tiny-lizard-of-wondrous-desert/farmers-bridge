@@ -175,7 +175,9 @@ class PygameTable:
             self.screen.fill(BG)
             pygame.draw.rect(self.screen, WARNING_BG, panel, border_radius=12)
             pygame.draw.rect(self.screen, WARNING_BORDER, panel, width=3, border_radius=12)
-            self.text("PLEASE CHECK", WIDTH // 2, panel.top + 24, self.small, WARNING_BORDER, center=True)
+            self.text(
+                "PLEASE CHECK", WIDTH // 2, panel.top + 24, self.small, WARNING_BORDER, center=True
+            )
             for index, line in enumerate(lines):
                 self.text(
                     line,
