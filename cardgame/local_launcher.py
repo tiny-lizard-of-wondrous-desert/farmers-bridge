@@ -32,9 +32,15 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 3
 
-    completed = PygameTable(game, on_round_complete=data_store.save_checkpoint).run()
+    room_store = OnlineRoomStore()
+
+    def save_checkpoint_and_activity(active_game):
+        data_store.save_checkpoint(active_game)
+        room_store.touch_local_pygame_activity(args.room_code, args.host_name)
+
+    completed = PygameTable(game, on_round_complete=save_checkpoint_and_activity).run()
     if completed:
-        OnlineRoomStore().complete_local_pygame(args.room_code, args.host_name, game)
+        room_store.complete_local_pygame(args.room_code, args.host_name, game)
         data_store.clear_checkpoint()
         print("Game completed and saved to player history.")
     else:

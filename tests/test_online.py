@@ -341,3 +341,104 @@ def test_reconnect_room_list_contains_only_unfinished_rooms_and_existing_names(t
     assert rooms[active_code]["status"] == "bidding"
     assert rooms[local_code]["game_mode"] == "local_scores"
     assert "pin_hash" not in rooms[active_code]
+
+
+def test_room_cleanup_removes_old_lobbies_and_two_week_inactive_rooms(tmp_path):
+    import json
+
+    from cardgame.online import ROOM_INACTIVE_TTL_SECONDS, ROOM_LOBBY_TTL_SECONDS
+
+    store = OnlineRoomStore(tmp_path / "room-cleanup.sqlite3")
+    old_lobby, _ = store.create_room(["Old lobby"], 1, 1, False, require_pins=False)
+    recent_lobby, _ = store.create_room(["Recent lobby"], 1, 1, False, require_pins=False)
+    inactive_game, _ = store.create_room(["Inactive game"], 1, 1, False, require_pins=False)
+    active_game, _ = store.create_room(["Active game"], 1, 1, False, require_pins=False)
+
+    now = 2_000_000_000.0
+    states = {
+        old_lobby: ("lobby", now - ROOM_LOBBY_TTL_SECONDS - 1, now - 10),
+        recent_lobby: ("lobby", now - ROOM_LOBBY_TTL_SECONDS + 1, now - 1),
+        inactive_game: ("playing", now - 30 * 24 * 60 * 60, now - ROOM_INACTIVE_TTL_SECONDS - 1),
+        active_game: ("playing", now - 30 * 24 * 60 * 60, now - ROOM_INACTIVE_TTL_SECONDS + 1),
+    }
+    with store._connect() as db:
+        for code, (status, created_at, last_activity_at) in states.items():
+            state = json.loads(
+                db.execute("SELECT payload FROM rooms WHERE code=?", (code,)).fetchone()["payload"]
+            )
+            state.update(
+                status=status,
+                created_at=created_at,
+                last_activity_at=last_activity_at,
+            )
+            db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+
+    deleted = store.cleanup_expired_rooms(now=now)
+    assert set(deleted) == {old_lobby, inactive_game}
+    assert store.load(old_lobby) is None
+    assert store.load(inactive_game) is None
+    assert store.load(recent_lobby) is not None
+    assert store.load(active_game) is not None
+
+
+def test_room_mutations_refresh_last_activity_timestamp(tmp_path):
+    store = OnlineRoomStore(tmp_path / "room-activity.sqlite3")
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    before = store.load(code)["last_activity_at"]
+
+    store.join_lobby(code, "Guest", player_color="Ruby Red")
+
+    after = store.load(code)["last_activity_at"]
+    assert after >= before
+    assert after > 0
+
+
+def test_discard_completed_game_removes_unsaved_room_only_for_host(tmp_path):
+    import json
+
+    store = OnlineRoomStore(tmp_path / "discard-game.sqlite3")
+    code, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    state = store.load(code)
+    state["status"] = "complete"
+    state["history_saved"] = False
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code))
+
+    with pytest.raises(ValueError, match="Only the host"):
+        store.discard_completed_room(code, "Guest")
+    store.discard_completed_room(code, "Host")
+    assert store.load(code) is None
+
+
+def test_discard_rejects_in_progress_or_already_saved_game(tmp_path):
+    import json
+
+    store = OnlineRoomStore(tmp_path / "discard-guards.sqlite3")
+    in_progress, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    with pytest.raises(ValueError, match="Only completed"):
+        store.discard_completed_room(in_progress, "Host")
+
+    saved, _ = store.create_room(["Host"], 1, 1, False, require_pins=False)
+    state = store.load(saved)
+    state.update(status="complete", history_saved=True)
+    with store._connect() as db:
+        db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), saved))
+    with pytest.raises(ValueError, match="already saved"):
+        store.discard_completed_room(saved, "Host")
+
+
+def test_local_pygame_checkpoints_refresh_room_inactivity_timestamp(tmp_path):
+    store = OnlineRoomStore(tmp_path / "local-pygame-activity.sqlite3")
+    code, _ = store.create_room(
+        ["Host", "Guest"], 1, 1, False, require_pins=False, game_mode="local_pygame"
+    )
+    store.start_local_pygame(code, "Host")
+    before = store.load(code)["last_activity_at"]
+
+    updated_at = store.touch_local_pygame_activity(code, "Host")
+
+    state = store.load(code)
+    assert updated_at >= before
+    assert state["last_activity_at"] == updated_at
+    with pytest.raises(ValueError, match="Only the host"):
+        store.touch_local_pygame_activity(code, "Guest")

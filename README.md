@@ -6,12 +6,11 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 
 ### Possible considerations (reviewed)
 
-Online players can choose among three layouts: **Visual game mat** (full-width board with the logged-in player's hand and controls directly below it), **Split screen: hand + game mat** (private hand beside the visual board), and **Split screen: hand + table** (private hand beside the original detailed player table). The visual mat places trump in the center, seats players clockwise around a felt-style square, shows each player's current score, bid/tricks and remaining-card backs, and places face-up cards near the player who played them. Opponents' private card faces are never rendered. The board size is adjustable with a width slider; split layouts also retain a hand/game-view width slider. The selected layout remains selected between rounds.
+Online players can choose among three layouts: **Visual game mat** (full-width board with the logged-in player's face-up hand shown at their seat on the felt), **Split screen: hand + game mat** (private hand beside the visual board), and **Split screen: hand + table** (private hand beside the original detailed player table). The visual mat places trump in the center, seats players clockwise, shows each player's current score, bid/tricks and remaining-card backs, and places face-up cards near the player who played them. Only the logged-in player's own hand is rendered to that player; opponents' private card faces are never rendered. The mat supports adjustable width and rectangular aspect ratios. In split hand + game mat mode, the panel-share slider and mat-size slider work together: the first changes the hand/game panel widths, and the second scales the mat within its available panel. The selected layout remains selected between rounds.
 
-The visual board is a presentation layer over the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the original Player table remains preferable for larger groups. On mobile, split layouts stack vertically and the player's hand remains visible. Reconnect now lists unfinished rooms, then asks the returning player to choose an existing username from that room and enter a PIN only when that player's PIN is enabled. Reconnecting as the original host restores host controls.
+The visual board is a presentation layer over the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the original Player table remains preferable for larger groups. On mobile, split layouts stack vertically and the player's hand remains visible. Reconnect lists unfinished rooms, then asks the returning player to choose an existing username from that room and enter a PIN only when that player's PIN is enabled. Reconnecting as the original host restores host controls. Selecting a card stages it without an extra full-page rerun; the player can change or clear the selection before submitting.
 
 A collapsed **All cards played this round** history now groups cards chronologically by trick, showing play order, leader and winner. This makes previously played cards easier to review without keeping a long list permanently open. The trade-off is an additional expander when players want to inspect prior tricks.
-
 
 ## Project layout
 
@@ -25,7 +24,6 @@ A collapsed **All cards played this round** history now groups cards chronologic
 - `cardgame/backup.py`: optional standard-library backup/restore to a separate private GitHub repository.
 - `streamlit_app.py` and `cardgame/online.py`: cross-session room, private hands, bidding, card play, trick calculation and scoring using a shared SQLite room store.
 - `tests/`: unit, component integration and full-game integration tests.
-
 
 ## Requirements and setup
 
@@ -97,13 +95,11 @@ the dev group plus every optional extra into the single `requirements.txt` befor
 each commit, then stages the updated lock and export. Install it once with
 `uv run pre-commit install`.
 
-
 ## Gameplay modes
 
 1. **Physical cards / score entry:** players use a physical deck. The program records bids and each player's total tricks; it does not deal cards or determine trump. This is available through the console interface and through the local score-entry choice in the shared Streamlit lobby.
 2. **Pygame pass-and-play:** the program deals cards, reveals trump, enforces follow-suit and calculates trick winners. It is available from the console entry point or from the local pass-and-play choice in the Streamlit lobby; the latter launches a separate Pygame window on the host computer.
 3. **Online web:** `streamlit_app.py` supports room creation, optional player PINs, separate browser sessions, private hands, bidding, legal card play, trick calculation, a live-refreshing game mat and scores. It uses standard-library SQLite and CSV; see [ONLINE_PLAY.md](ONLINE_PLAY.md) for durable hosting.
-
 
 ## Rules implemented
 
@@ -116,11 +112,9 @@ each commit, then stages the updated lock and export. Install it once with
 - The round schedule is generated once at game creation.
 - Rankings use dense ranking: ties share a rank and the next distinct score increments by one (e.g. [1, 1, 2, 3] and [1, 2, 2, 3, 4]).
 
-
 ## Data
 
 `data/players.csv` stores stable player IDs and usernames. `data/game_history.csv` stores one row per player per game, including date/number, hand-size range, round count, bids, tricks, final score, dense rank and winner flag. Older CSV headers are migrated without discarding rows. These files, SQLite databases and recovery checkpoints are ignored by Git; keep usernames pseudonymous and never commit real player data.
-
 
 ## Documentation
 
@@ -133,7 +127,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [ONLIN
 - Pygame games checkpoint after every card play and trick, so the current hand and partial trick can be restored.
 - Online rooms persist each state transition in SQLite. Players reconnect by selecting an unfinished room, choosing an existing player name in that room and entering the PIN only if enabled; reconnecting as the original host restores host controls.
 - For Streamlit hosting, configure the optional private GitHub backup in `ONLINE_PLAY.md`. It snapshots the SQLite room database and player/history CSV files after changes. This uses Python's standard library; no Postgres or Supabase dependency is required.
-
 
 ### Lobby modes, usernames and player count
 
@@ -154,4 +147,9 @@ rank/suit notation is used in narrow split-screen layouts.
 - Added each player's cumulative score beside their name on the visual board.
 - Dealer bid UI now states the exact forbidden bid or confirms that any legal bid is allowed.
 - Reconnect lists unfinished rooms and restricts the player selector to names already in that room; PIN entry is shown only when required. Reconnecting as the first (host) player restores host privileges.
-- Player tables and score summaries use content-width columns with horizontal scrolling only when necessary; black-suit current cards use a high-contrast dark badge for both light and dark themes.
+- Player tables render as HTML tables in an isolated component frame, preserving the grouped table layout inside narrow split-screen columns; content-width columns and horizontal scrolling are retained.
+- Black-suit current cards use a high-contrast dark badge for both light and dark themes.
+- The landing page defaults to **Join a lobby**. Joining first verifies the room code, then asks for a username and available color, and shows a PIN field only when the room requires one. PIN protection defaults to off when creating a lobby.
+- Unstarted lobby rooms are automatically removed 2 hours after creation. Any room that has started is removed after 14 days without a game-state change. The Create a lobby screen explains this policy.
+- Hosts can discard an unsaved completed game instead of adding it to player history; discarding removes the completed room and cannot be undone.
+- Selecting a card no longer calls an additional explicit rerun, reducing the page-scroll jump when staging a card.

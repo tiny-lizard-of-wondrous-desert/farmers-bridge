@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -97,6 +98,7 @@ def render_hand_cards(
             unsafe_allow_html=True,
         )
         columns = st.columns(min(len(cards), 6 if compact else 5))
+        newly_selected = None
         for index, card in enumerate(cards):
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
             suit = SUIT_SYMBOLS[card.suit.value]
@@ -110,8 +112,8 @@ def render_hand_cards(
                     disabled=card not in allowed,
                     use_container_width=True,
                 ):
-                    return card
-        return None
+                    newly_selected = card
+        return newly_selected
 
     if compact:
         compact_cards = []
@@ -209,9 +211,10 @@ def render_visual_board(
     viewer_index: int,
     active_index: int | None,
     current_winner: int | None,
-    board_size_px: int = 760,
+    board_scale_pct: int = 100,
+    aspect_ratio: float = 1.25,
 ) -> None:
-    """Render a square table with public scores, card counts, played cards and trump."""
+    """Render a customizable felt mat with public information and the viewer's hand."""
     player_count = len(players)
     if not player_count:
         return
@@ -232,6 +235,9 @@ def render_visual_board(
         seat_y = 50 + 36 * math.sin(radians)
         card_x = 50 + 26 * math.cos(radians)
         card_y = 50 + 26 * math.sin(radians)
+        if index == viewer_index:
+            seat_y = 78
+            card_y = 61
         player = players[index]
         player_record = state["players"][index]
         color = player_color_hex(player_record.get("color"))
@@ -239,11 +245,31 @@ def render_visual_board(
         tricks = state.get("tricks", {}).get(player, 0)
         score = state.get("scores", {}).get(player, 0)
         card_count = len(hands.get(str(index), []))
-        backs = (
-            '<span class="fb-board-own-hand-note">YOUR HAND BELOW</span>'
-            if index == viewer_index
-            else "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
-        )
+        if index == viewer_index:
+            own_cards = sorted(
+                (Card(Suit(suit), int(rank)) for suit, rank in hands.get(str(index), [])),
+                key=lambda card: (list(Suit).index(card.suit), card.rank),
+            )
+            own_hand_markup = (
+                '<div class="fb-board-own-label">YOUR HAND</div>'
+                '<div class="fb-board-own-hand" aria-label="Your private hand">'
+                + "".join(
+                    (
+                        f'<span class="fb-board-own-card" style="color:{"#c62828" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"}">'
+                        f"<b>{html.escape({11: 'J', 12: 'Q', 13: 'K', 14: 'A'}.get(card.rank, str(card.rank)))}</b>"
+                        f"<span>{SUIT_SYMBOLS[card.suit.value]}</span></span>"
+                    )
+                    for card in own_cards
+                )
+                + "</div>"
+            )
+            card_area_markup = own_hand_markup
+        else:
+            backs = "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
+            card_area_markup = (
+                f'<div class="fb-board-backs" aria-label="{card_count} cards remaining">'
+                f'{backs}<span class="fb-board-card-count">×{card_count}</span></div>'
+            )
         markers = []
         if index == leader_index:
             markers.append("LEAD")
@@ -254,21 +280,38 @@ def render_visual_board(
         marker_html = "".join(
             f'<span class="fb-board-marker">{marker}</span>' for marker in markers
         )
+        play = play_by_player.get(index)
+        own_play_markup = ""
+        if play and index == viewer_index:
+            played_card = Card(Suit(play["suit"]), int(play["rank"]))
+            played_ink = (
+                "#c62828" if played_card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"
+            )
+            played_rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(
+                played_card.rank, str(played_card.rank)
+            )
+            own_play_markup = (
+                '<div class="fb-board-own-played">Played this trick: '
+                f'<span style="color:{played_ink}">{played_rank}'
+                f"{SUIT_SYMBOLS[played_card.suit.value]}</span>"
+                f"<small>play {play_order[index]}</small></div>"
+            )
+
+        seat_class = (
+            "fb-board-seat fb-board-viewer-seat" if index == viewer_index else "fb-board-seat"
+        )
         seat_markup.append(
-            f'<div class="fb-board-seat" style="left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color}">'
+            f'<div class="{seat_class}" style="left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color}">'
             f'<div class="fb-board-player">{html.escape(player)}'
             f'<span class="fb-board-score">Score {html.escape(str(score))}</span></div>'
             f'<div class="fb-board-stats">Bid <b>{html.escape(str(bid))}</b> · Tricks '
             f"<b>{html.escape(str(tricks))}</b></div>"
-            f'<div class="fb-board-backs" aria-label="{card_count} cards remaining">'
-            f'{backs}<span class="fb-board-card-count">×{card_count}</span></div>'
+            f"{own_play_markup}{card_area_markup}"
             f'<div class="fb-board-markers">{marker_html}</div></div>'
         )
-        play = play_by_player.get(index)
-        if play:
+        if play and index != viewer_index:
             card = Card(Suit(play["suit"]), int(play["rank"]))
-            red = card.suit in (Suit.HEARTS, Suit.DIAMONDS)
-            ink = "#c62828" if red else "#171717"
+            ink = "#c62828" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
             played_markup.append(
                 f'<div class="fb-board-played" style="left:{card_x:.2f}%;top:{card_y:.2f}%;color:{ink}">'
@@ -300,7 +343,8 @@ def render_visual_board(
     st.markdown(
         """
         <style>
-        .fb-board { position:relative; width:100%; max-width:BOARD_SIZEpx; aspect-ratio:1 / 1;
+        .fb-board { position:relative; width:BOARD_SCALE%; max-width:1400px;
+            aspect-ratio:BOARD_ASPECT / 1; min-height:260px;
             margin:8px auto 12px; overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
             background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
             box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
@@ -320,8 +364,22 @@ def render_visual_board(
             margin-left:-7px; border:1px solid #e8eef6; border-radius:3px;
             background:repeating-linear-gradient(45deg,#164d7d 0 3px,#f1f4fa 3px 4px); }
         .fb-board-card-back:first-child { margin-left:0; }
-        .fb-board-own-hand-note { color:#fff2bd; font-size:.58rem; font-weight:900;
-            letter-spacing:.04em; padding:4px 2px; }
+        .fb-board-viewer-seat { width:min(94%, 620px); padding:5px 7px; }
+        .fb-board-own-label { color:#fff2bd; font-size:.58rem; font-weight:900;
+            letter-spacing:.04em; margin-top:4px; }
+        .fb-board-own-played { display:flex; justify-content:center; align-items:center;
+            gap:5px; margin:4px auto; color:#fff2bd; font-size:.62rem; font-weight:750; }
+        .fb-board-own-played span { background:#fff; border:1px solid #bbb; border-radius:4px;
+            padding:2px 5px; font-weight:900; }
+        .fb-board-own-played small { color:#fff; font-size:.56rem; }
+        .fb-board-own-hand { display:grid; grid-template-columns:repeat(13,minmax(0,1fr));
+            gap:3px; width:100%; max-width:460px; margin:5px auto 0; }
+        .fb-board-own-card { display:flex; flex-direction:column; justify-content:space-between;
+            align-items:center; min-width:0; height:40px; padding:2px 1px; box-sizing:border-box;
+            border:1px solid #d5d9de; border-radius:4px; background:#fff;
+            box-shadow:0 1px 2px #0004; font-family:Arial,sans-serif; font-size:.72rem; }
+        .fb-board-own-card b { font-size:.76rem; line-height:1; }
+        .fb-board-own-card span { font-size:1.05rem; line-height:1; }
         .fb-board-card-count { margin-left:5px; font-size:.72rem; font-weight:750; color:#fff; }
         .fb-board-markers { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }
         .fb-board-marker { background:#f4e7bd; color:#382b13; border-radius:4px;
@@ -348,6 +406,11 @@ def render_visual_board(
         @media (max-width:520px) {
             .fb-board { border-width:4px; border-radius:18px; }
             .fb-board-seat { width:clamp(88px, 27%, 120px); padding:4px 3px; }
+            .fb-board-viewer-seat { width:94%; padding:4px; }
+            .fb-board-own-hand { gap:2px; max-width:100%; }
+            .fb-board-own-card { height:33px; font-size:.62rem; }
+            .fb-board-own-card b { font-size:.64rem; }
+            .fb-board-own-card span { font-size:.9rem; }
             .fb-board-center { width:94px; min-height:112px; font-size:.63rem; }
             .fb-board-played { width:42px; height:58px; padding:3px 4px; }
             .fb-board-played-rank { font-size:13px; }
@@ -358,7 +421,9 @@ def render_visual_board(
             .fb-board-card-back { width:12px; flex-basis:12px; margin-left:-6px; }
         }
         </style>
-        """.replace("TRUMP_INK", trump_ink).replace("BOARD_SIZE", str(int(board_size_px)))
+        """.replace("TRUMP_INK", trump_ink)
+        .replace("BOARD_SCALE", str(max(50, min(100, int(board_scale_pct)))))
+        .replace("BOARD_ASPECT", f"{max(0.8, min(1.6, float(aspect_ratio))):.2f}")
         + f'<div class="fb-board" style="--fb-seat-font:{seat_font}">'
         + "".join(seat_markup)
         + "".join(played_markup)
@@ -370,7 +435,7 @@ def render_visual_board(
         unsafe_allow_html=True,
     )
     st.caption(
-        "Your seat is at the bottom. Your hand and controls appear immediately below the board. "
+        "Your hand appears at your seat on the felt mat; card controls are directly below the board. "
         "Players are arranged clockwise; face-up cards show the current trick. "
         "Other players' hands are shown only as card backs and counts."
     )
@@ -425,10 +490,10 @@ def render_hand_and_actions(
                         newly_selected.suit.value,
                         newly_selected.rank,
                     )
-                    st.rerun()
                 selected_tuple = st.session_state.get(selected_key)
                 if selected_tuple:
                     selected_card = Card(Suit(selected_tuple[0]), int(selected_tuple[1]))
+                    st.caption(f"Selected: {card_label(selected_card)}")
                     action_col, clear_col = st.columns(2)
                     with action_col:
                         submit_card = st.button(
@@ -626,8 +691,15 @@ def render_player_table(
         "Last trick card",
         "Last trick markers",
     ]
-    html_rows = [
-        """<style>
+    theme_text = st.get_option("theme.textColor") or "#31333F"
+    theme_secondary = st.get_option("theme.secondaryBackgroundColor") or "#f0f2f6"
+    theme_style = (
+        f"<style>:root {{ --text-color:{html.escape(theme_text)}; "
+        f"--secondary-background-color:{html.escape(theme_secondary)}; }}</style>"
+    )
+    table_style = """<style>
+        body { margin:0; color:var(--text-color); background:transparent;
+            font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
         .fb-player-table-wrap { width:100%; overflow-x:auto; }
         .fb-player-table { display:inline-table; width:max-content; min-width:0;
             max-width:none; border-collapse:collapse; font-size:.92rem;
@@ -641,8 +713,11 @@ def render_player_table(
         .fb-current-red { color:#fff !important; background:#8d2936 !important;
             border-color:#d78b94; }
         .fb-current-empty { color:var(--text-color); background:var(--secondary-background-color); }
-        </style>
-        <div class="fb-player-table-wrap"><table class="fb-player-table">""",
+        </style>"""
+    html_rows = [
+        theme_style,
+        table_style,
+        '<div class="fb-player-table-wrap"><table class="fb-player-table">',
         '<thead><tr style="background:var(--secondary-background-color)">',
         '<th colspan="1" style="padding:9px;text-align:left;border-bottom:3px solid var(--text-color)">1 · Player</th>',
         '<th colspan="3" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">2 · Cumulative score + Bid + Tricks</th>',
@@ -692,7 +767,11 @@ def render_player_table(
             )
         html_rows.append("</tr>")
     html_rows.append("</tbody></table></div>")
-    st.markdown("".join(html_rows), unsafe_allow_html=True)
+    components.html(
+        "".join(html_rows),
+        height=112 + 48 * len(player_order),
+        scrolling=True,
+    )
 
 
 def render_round_feedback_and_history(
@@ -819,12 +898,17 @@ def render_landing_page():
     """Create, join or reconnect to a room before displaying the game."""
     choice = st.radio(
         "What would you like to do?",
-        ["Create a lobby", "Join an online lobby", "Reconnect to a game"],
+        ["Join a lobby", "Create a lobby", "Reconnect to a game"],
+        index=0,
         horizontal=True,
-        key="landing_choice",
+        key="landing_choice_default_join",
     )
     if choice == "Create a lobby":
         st.subheader("Create a game lobby")
+        st.info(
+            "Room cleanup: lobbies that have not started are automatically removed 2 hours "
+            "after creation. Other rooms are removed after 2 weeks without game activity."
+        )
         mode_labels = {
             "Online — each player joins from their own device": "online",
             "Local — physical cards with score entry": "local_scores",
@@ -842,7 +926,7 @@ def render_landing_page():
             end_round = st.number_input("Maximum hand size", min_value=1, max_value=13, value=7)
             double_max = st.checkbox("Play the maximum hand size twice", value=True)
             require_pins = st.checkbox(
-                "Require a private player PIN (online games only)", value=True
+                "Require a private player PIN (online games only)", value=False
             )
             create = st.form_submit_button("Create lobby", type="primary")
         if create:
@@ -872,54 +956,102 @@ def render_landing_page():
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    elif choice == "Join an online lobby":
+    elif choice == "Join a lobby":
         st.subheader("Join an existing online lobby")
-        room_input = st.text_input("Room code").strip().upper()
-        room_preview = store.load(room_input) if room_input else None
-        if room_preview and room_preview.get("game_mode", "online") != "online":
-            st.info("This is a local game lobby. The host adds players on the shared computer.")
-        existing_names = {
-            player["name"].casefold() for player in (room_preview or {}).get("players", [])
-        }
-        used_colors = {
-            canonical_player_color(player.get("color"))
-            for player in (room_preview or {}).get("players", [])
-        }
-        available_colors = [
-            color for color in PLAYER_COLOR_DEFAULT_ORDER if color not in used_colors
-        ]
-        with st.form("join_room"):
-            name_input = clean_player_name(st.text_input("Username"))
-            pin_input = st.text_input("Choose/enter your player PIN (if required)", type="password")
-            if name_input.casefold() in existing_names:
-                st.caption(
-                    "This username already belongs to a player in the room; their saved color will be retained."
+        room_input = st.text_input("Room code", key="join_room_code").strip().upper()
+        verified_code_key = "join_verified_room_code"
+        if st.session_state.get(verified_code_key) != room_input:
+            st.session_state.pop(verified_code_key, None)
+
+        verify_col, _ = st.columns([1, 3])
+        with verify_col:
+            verify_room = st.button(
+                "Verify room code",
+                type="primary",
+                key="verify_join_room_code",
+                disabled=not room_input,
+            )
+        if verify_room:
+            candidate = store.load(room_input)
+            if not candidate:
+                st.session_state["join_room_message"] = (
+                    "Room code not found. Check the code and try again."
                 )
-                selected_color = None
-            elif available_colors:
-                selected_color = st.selectbox(
-                    "Choose your player color",
-                    available_colors,
-                    format_func=lambda color: color,
+            elif candidate.get("game_mode", "online") != "online":
+                st.session_state["join_room_message"] = (
+                    "This is a local game lobby. The host adds players on the shared computer."
+                )
+            elif candidate.get("status") != "lobby":
+                st.session_state["join_room_message"] = (
+                    "This game has already started. Use Reconnect to a game instead."
                 )
             else:
-                selected_color = None
-                st.warning("No player colors remain available in this room.")
-            connect = st.form_submit_button("Join lobby", type="primary")
-        if connect:
-            room = store.load(room_input)
-            if room and room.get("game_mode", "online") != "online":
-                st.error("This room is for local play and cannot be joined from another device.")
-            elif room and room.get("status") == "lobby":
-                existing = any(
-                    player["name"].casefold() == name_input.casefold() for player in room["players"]
+                st.session_state[verified_code_key] = room_input
+                st.session_state["join_room_message"] = (
+                    "Room verified. Enter your player details below."
                 )
-                try:
-                    if existing:
-                        accepted = store.authenticate(room_input, name_input, pin_input)
+            st.rerun()
+
+        message = st.session_state.pop("join_room_message", None)
+        if message:
+            st.info(message)
+
+        if st.session_state.get(verified_code_key) == room_input and room_input:
+            room_preview = store.load(room_input)
+            if room_preview and room_preview.get("status") == "lobby":
+                existing_names = {
+                    player["name"].casefold() for player in room_preview.get("players", [])
+                }
+                used_colors = {
+                    canonical_player_color(player.get("color"))
+                    for player in room_preview.get("players", [])
+                }
+                available_colors = [
+                    color for color in PLAYER_COLOR_DEFAULT_ORDER if color not in used_colors
+                ]
+                if room_preview.get("require_pins", True):
+                    st.caption("This room requires each joining player to choose a private PIN.")
+                else:
+                    st.caption("PIN protection is disabled for this room; no PIN is needed.")
+                with st.form("join_room_details"):
+                    name_input = clean_player_name(st.text_input("Username"))
+                    if name_input and name_input.casefold() in existing_names:
+                        st.warning(
+                            "That name is already in this room. Use Reconnect to a game instead."
+                        )
+                    selected_color = st.selectbox(
+                        "Choose your player color",
+                        available_colors,
+                        format_func=lambda color: color,
+                        disabled=not available_colors,
+                    )
+                    if room_preview.get("require_pins", True):
+                        pin_input = st.text_input("Choose your player PIN", type="password")
                     else:
+                        pin_input = ""
+                    connect = st.form_submit_button(
+                        "Join lobby",
+                        type="primary",
+                        disabled=not available_colors,
+                    )
+                if connect:
+                    try:
                         if not name_input:
                             raise ValueError("Enter a username.")
+                        if name_input.casefold() in existing_names:
+                            raise ValueError(
+                                "That username is already in this room. Use Reconnect."
+                            )
+                        # Recheck the code and lobby status at submit time; it may have started meanwhile.
+                        room = store.load(room_input)
+                        if not room or room.get("status") != "lobby":
+                            raise ValueError(
+                                "This lobby is no longer open. Use Reconnect to a game."
+                            )
+                        if room.get("game_mode", "online") != "online":
+                            raise ValueError(
+                                "This room is for local play and cannot be joined remotely."
+                            )
                         player_record = data_store.add_player(name_input)
                         accepted = store.join_lobby(
                             room_input,
@@ -928,16 +1060,13 @@ def render_landing_page():
                             player_record["player_id"],
                             selected_color,
                         )
-                    if accepted:
-                        st.session_state.update(room_code=room_input, player_name=name_input)
-                        st.rerun()
-                except ValueError as exc:
-                    st.error(str(exc))
-            elif room and store.authenticate(room_input, name_input, pin_input):
-                st.session_state.update(room_code=room_input, player_name=name_input)
-                st.rerun()
-            else:
-                st.error("Room, username or PIN is incorrect, or the lobby is full.")
+                        if accepted:
+                            st.session_state.update(room_code=room_input, player_name=name_input)
+                            st.session_state.pop(verified_code_key, None)
+                            st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+
     else:
         st.subheader("Reconnect to an existing game")
         reconnectable_rooms = store.list_reconnectable_rooms()
@@ -1354,13 +1483,55 @@ def render_room(code: str, name: str):
         render_fit_table(
             [{"Rank": ranks[score], "Player": player, "Score": score} for player, score in ordered]
         )
-        if is_host and not state.get("history_saved") and st.button("Save game to player records"):
-            try:
-                store.save_to_history(code, name)
-                st.success("Game saved to player records.")
+        if is_host and not state.get("history_saved"):
+            save_col, discard_col = st.columns(2)
+            with save_col:
+                save_game = st.button(
+                    "Save game to player records",
+                    type="primary",
+                    key=f"save_completed_game_{code}",
+                    use_container_width=True,
+                )
+            with discard_col:
+                discard_game = st.button(
+                    "Discard game",
+                    key=f"discard_completed_game_{code}",
+                    use_container_width=True,
+                )
+            if save_game:
+                try:
+                    store.save_to_history(code, name)
+                    st.success("Game saved to player records.")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+            if discard_game:
+                st.session_state[f"confirm_discard_{code}"] = True
                 st.rerun()
-            except ValueError as exc:
-                st.error(str(exc))
+            if st.session_state.get(f"confirm_discard_{code}"):
+                st.warning(
+                    "Discard this completed game? It will be removed from the room list and "
+                    "will not be added to player history. This cannot be undone."
+                )
+                confirm_col, cancel_col = st.columns(2)
+                with confirm_col:
+                    confirm_discard = st.button(
+                        "Yes, discard game", type="primary", key=f"confirm_discard_yes_{code}"
+                    )
+                with cancel_col:
+                    cancel_discard = st.button("Keep game", key=f"confirm_discard_no_{code}")
+                if confirm_discard:
+                    try:
+                        store.discard_completed_room(code, name)
+                        st.session_state.pop(f"confirm_discard_{code}", None)
+                        for session_key in ("room_code", "player_name"):
+                            st.session_state.pop(session_key, None)
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+                if cancel_discard:
+                    st.session_state.pop(f"confirm_discard_{code}", None)
+                    st.rerun()
         elif state.get("history_saved"):
             st.success(
                 f"Saved as game #{state['history_game_number']} ({state['history_game_id']})."
@@ -1431,29 +1602,73 @@ def render_room(code: str, name: str):
             label_visibility="collapsed",
         )
 
-    board_size_px = 1000
-    if view_mode in {"Visual game mat", "Split screen: hand + game mat"}:
-        board_size_px = st.slider(
-            "Visual game mat size",
-            min_value=420,
-            max_value=1400,
-            value=1000,
-            step=20,
-            key=f"visual_board_size_{code}",
-            help="Sets the board's maximum width. It automatically fits smaller screens and split panels.",
-        )
-
-    ratio = 50
+    board_scale_pct = 100
+    board_aspect_ratio = 1.25
+    has_visual_board = view_mode in {"Visual game mat", "Split screen: hand + game mat"}
     split_mode = view_mode.startswith("Split screen:")
-    if split_mode and not mobile_client:
+    ratio = 50
+
+    if has_visual_board and split_mode and not mobile_client:
+        ratio_col, size_col, shape_col = st.columns(3)
+        with ratio_col:
+            ratio = st.slider(
+                "Panel split — hand / game mat (%)",
+                min_value=25,
+                max_value=75,
+                value=50,
+                step=5,
+                key=f"panel_ratio_{code}",
+                help="Controls the relative widths of the hand and game-mat panels.",
+            )
+        with size_col:
+            board_scale_pct = st.slider(
+                "Game mat size (% of panel)",
+                min_value=50,
+                max_value=100,
+                value=100,
+                step=5,
+                key=f"visual_board_scale_{code}",
+                help="Scales the mat inside the available game panel. Works together with the panel split.",
+            )
+        with shape_col:
+            aspect_value = st.slider(
+                "Mat shape — width / height (%)",
+                min_value=80,
+                max_value=160,
+                value=125,
+                step=5,
+                key=f"visual_board_aspect_{code}",
+            )
+            board_aspect_ratio = aspect_value / 100
+    elif has_visual_board:
+        size_col, shape_col = st.columns(2)
+        with size_col:
+            board_scale_pct = st.slider(
+                "Game mat size (% of available width)",
+                min_value=50,
+                max_value=100,
+                value=100,
+                step=5,
+                key=f"visual_board_scale_{code}",
+            )
+        with shape_col:
+            aspect_value = st.slider(
+                "Mat shape — width / height (%)",
+                min_value=80,
+                max_value=160,
+                value=125,
+                step=5,
+                key=f"visual_board_aspect_{code}",
+            )
+            board_aspect_ratio = aspect_value / 100
+    elif split_mode and not mobile_client:
         ratio = st.slider(
-            "Resize panels — hand / game view",
+            "Panel split — hand / table (%)",
             min_value=25,
             max_value=75,
             value=50,
             step=5,
             key=f"panel_ratio_{code}",
-            help="Choose how much horizontal space the hand and game view receive.",
         )
 
     current_plays = state["trick_plays"]
@@ -1489,7 +1704,8 @@ def render_room(code: str, name: str):
             player_index,
             active_index,
             current_winner,
-            board_size_px=board_size_px,
+            board_scale_pct=board_scale_pct,
+            aspect_ratio=board_aspect_ratio,
         )
 
     def render_table_panel():

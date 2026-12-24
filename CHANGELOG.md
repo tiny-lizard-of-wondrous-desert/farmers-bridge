@@ -1,3 +1,8 @@
+## [Unreleased]
+
+### Fixed
+- Refresh local Pygame room inactivity timestamps alongside per-card/per-trick recovery checkpoints so an active local game is not treated as abandoned.
+
 # Farmer's Bridge Changelog
 
 Notable changes to gameplay, scoring, interfaces and developer tooling.
@@ -44,6 +49,13 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 ## Unreleased
 
 ### Added
+- Automatic room retention cleanup: unstarted lobbies expire 2 hours after creation; all other rooms expire after 14 days without game-state activity.
+- Host-only discard for completed, unsaved games; discarded rooms are removed without adding rows to player history.
+- A two-step join flow that verifies the room code before displaying username, color and conditional PIN fields; the landing page defaults to joining and newly created rooms default to no PIN.
+- Rectangular visual game mats with independent panel-share and mat-scale controls; the logged-in player's hand is shown face-up at their seat.
+- Player-table rendering through an isolated HTML component so the grouped table remains a table inside split-screen layouts.
+
+### Added
 - Streamlit player table split into four strongly separated groups: player identity; cumulative score/bid/tricks; current card/current markers; and last-trick card/LED/WON markers.
 - Current-trick markers can be shown together (LEAD, TURN, WILL WIN); the last-trick markers show LED and WON without a turn marker.
 - Round bid-total feedback reports overcalled, undercalled or exactly called after all bids are submitted.
@@ -78,6 +90,7 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 ### Fixed and aligned with the updated release checklist
 - Restored descriptive player color names while retaining compatibility with rooms saved using legacy color labels.
 - Restored reconnect to active rooms using the existing room code and player authentication; reconnection does not add a second player record to the room.
+- Removed the extra explicit rerun after selecting a card to reduce unwanted scrolling to the top of the page.
 - Restored mobile Hand and Game Mat checkboxes (either or both panels can be displayed), staged card selection with clear/swap and Submit card, and visible disabled illegal cards.
 - Added local physical-card score entry and local Pygame pass-and-play choices to the same initial **Create a lobby** workflow as online games. The host adds local players and starts with at least two players.
 - Added host-reviewed manual bid/trick phases for physical-card score-entry games and a resumable Pygame launcher for local pass-and-play.

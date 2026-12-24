@@ -11,6 +11,7 @@ import logging
 import random
 import secrets
 import sqlite3
+import time
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -20,6 +21,9 @@ from .engine import Game, RoundResult
 from .models import RANKS, Card, Player, Suit, legal_cards, trick_winner
 from .names import clean_player_name
 from .storage import CSVStore
+
+ROOM_LOBBY_TTL_SECONDS = 2 * 60 * 60
+ROOM_INACTIVE_TTL_SECONDS = 14 * 24 * 60 * 60
 
 PLAYER_COLORS = {
     "Crimson Red": "#DC143C",
@@ -170,6 +174,8 @@ class OnlineRoomStore:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, payload TEXT NOT NULL)"
             )
+        self._last_cleanup_monotonic = 0.0
+        self.cleanup_expired_rooms()
 
     def _connect(self):
         """Open a SQLite connection with a busy timeout and named columns."""
@@ -249,6 +255,8 @@ class OnlineRoomStore:
             "end_round": end_round,
             "double_max": double_max,
             "status": "lobby",
+            "created_at": time.time(),
+            "last_activity_at": time.time(),
             "round_sequence": [],
             "round_index": 0,
             "dealer_index": 0,
@@ -271,14 +279,63 @@ class OnlineRoomStore:
         self._sync_backup("Create online game room")
         return code, credentials
 
+    def cleanup_expired_rooms(self, now: float | None = None) -> list[str]:
+        """Delete abandoned lobbies after 2 hours and inactive rooms after 14 days.
+
+        Legacy rooms without timestamps are treated as newly observed rather than
+        being deleted immediately because their original age cannot be recovered.
+        """
+        current_time = time.time() if now is None else float(now)
+        deleted_codes: list[str] = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT code, payload FROM rooms").fetchall()
+            for row in rows:
+                original_state = json.loads(row["payload"])
+                state = dict(original_state)
+                created_at = state.get("created_at")
+                last_activity_at = state.get("last_activity_at")
+                if not isinstance(created_at, (int, float)):
+                    created_at = current_time
+                    state["created_at"] = created_at
+                if not isinstance(last_activity_at, (int, float)):
+                    last_activity_at = created_at
+                    state["last_activity_at"] = last_activity_at
+
+                is_lobby = state.get("status") == "lobby"
+                expired = (
+                    current_time - float(created_at) >= ROOM_LOBBY_TTL_SECONDS
+                    if is_lobby
+                    else current_time - float(last_activity_at) >= ROOM_INACTIVE_TTL_SECONDS
+                )
+                if expired:
+                    db.execute("DELETE FROM rooms WHERE code=?", (row["code"],))
+                    deleted_codes.append(row["code"])
+                elif state != original_state:
+                    db.execute(
+                        "UPDATE rooms SET payload=? WHERE code=?",
+                        (json.dumps(state), row["code"]),
+                    )
+            db.commit()
+        self._last_cleanup_monotonic = time.monotonic()
+        if deleted_codes:
+            self._sync_backup("Remove expired game rooms")
+        return deleted_codes
+
+    def _cleanup_if_due(self) -> None:
+        if time.monotonic() - self._last_cleanup_monotonic >= 60:
+            self.cleanup_expired_rooms()
+
     def load(self, code: str) -> dict | None:
         """Return a room snapshot, or None if the room code is unknown."""
+        self._cleanup_if_due()
         with self._connect() as db:
             row = db.execute("SELECT payload FROM rooms WHERE code=?", (code.upper(),)).fetchone()
         return json.loads(row["payload"]) if row else None
 
     def list_reconnectable_rooms(self) -> list[dict]:
         """List unfinished rooms and their existing player names for reconnect."""
+        self.cleanup_expired_rooms()
         with self._connect() as db:
             rows = db.execute("SELECT code, payload FROM rooms ORDER BY code").fetchall()
         rooms = []
@@ -307,6 +364,7 @@ class OnlineRoomStore:
                 raise ValueError("Room not found.")
             state = json.loads(row["payload"])
             mutation(state)
+            state["last_activity_at"] = time.time()
             db.execute("UPDATE rooms SET payload=? WHERE code=?", (json.dumps(state), code.upper()))
             db.commit()
         self._sync_backup("Save online room state")
@@ -697,6 +755,31 @@ class OnlineRoomStore:
 
         return self._mutate(code, mutation)
 
+    def touch_local_pygame_activity(self, code: str, host_name: str) -> float:
+        """Refresh inactivity retention after a local Pygame checkpoint is saved."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM rooms WHERE code=?", (code.upper(),)).fetchone()
+            if row is None:
+                raise ValueError("Room not found.")
+            state = json.loads(row["payload"])
+            if not state.get("players") or state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can update local Pygame activity.")
+            if (
+                state.get("game_mode") != "local_pygame"
+                or state.get("status") != "local_pygame_started"
+            ):
+                raise ValueError("This local Pygame game is not in progress.")
+            last_activity_at = time.time()
+            state["last_activity_at"] = last_activity_at
+            db.execute(
+                "UPDATE rooms SET payload=? WHERE code=?",
+                (json.dumps(state), code.upper()),
+            )
+            db.commit()
+        self._sync_backup("Save local Pygame game activity")
+        return last_activity_at
+
     def reset_local_pygame_lobby(self, code: str, host_name: str):
         """Return a local Pygame room to its lobby if the window could not be launched."""
 
@@ -746,6 +829,26 @@ class OnlineRoomStore:
             state["history_game_number"] = game_number
 
         return self._mutate(code, mutation)
+
+    def discard_completed_room(self, code: str, host_name: str) -> None:
+        """Permanently discard an unsaved completed game; only its host may do so."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload FROM rooms WHERE code=?", (code.upper(),)).fetchone()
+            if row is None:
+                raise ValueError("Room not found.")
+            state = json.loads(row["payload"])
+            if not state.get("players") or state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can discard this game.")
+            if state.get("status") != "complete":
+                raise ValueError("Only completed games can be discarded.")
+            if state.get("history_saved"):
+                raise ValueError(
+                    "This game is already saved to player history and cannot be discarded."
+                )
+            db.execute("DELETE FROM rooms WHERE code=?", (code.upper(),))
+            db.commit()
+        self._sync_backup("Discard completed game")
 
     def save_to_history(self, code: str, host_name: str, data_dir: str | Path = "data"):
         """Write a completed online game into the same CSV history as local modes."""
