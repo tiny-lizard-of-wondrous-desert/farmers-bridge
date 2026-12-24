@@ -288,3 +288,23 @@ def test_local_pygame_lobby_requires_two_players_and_can_be_completed(tmp_path):
     assert state["status"] == "complete"
     assert state["history_saved"] is True
     assert state["scores"] == {"Host": -1, "Guest": 10}
+
+
+def test_default_player_colors_are_visually_spread_and_used_in_room_order(tmp_path):
+    from cardgame.online import PLAYER_COLOR_DEFAULT_ORDER
+
+    assert len(PLAYER_COLOR_DEFAULT_ORDER) == 52
+    assert len(set(PLAYER_COLOR_DEFAULT_ORDER)) == 52
+    assert set(PLAYER_COLOR_DEFAULT_ORDER) == set(PLAYER_COLORS)
+    assert PLAYER_COLOR_DEFAULT_ORDER[:4] == (
+        "Crimson Red",
+        "Chartreuse",
+        "Violet",
+        "Teal",
+    )
+
+    store = OnlineRoomStore(tmp_path / "default-color-order.sqlite3")
+    code, _ = store.create_room(["Ada", "Bea", "Chris", "Dee"], 1, 1, False, require_pins=False)
+    assert [player["color"] for player in store.load(code)["players"]] == list(
+        PLAYER_COLOR_DEFAULT_ORDER[:4]
+    )

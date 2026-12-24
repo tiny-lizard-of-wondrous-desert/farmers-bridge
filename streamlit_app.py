@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import math
 import os
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from cardgame.engine import Game  # noqa: E402
 from cardgame.models import Card, Player, Suit, legal_cards, trick_winner  # noqa: E402
 from cardgame.names import clean_player_name  # noqa: E402
 from cardgame.online import (
-    PLAYER_COLORS,
+    PLAYER_COLOR_DEFAULT_ORDER,
     OnlineRoomStore,
     canonical_player_color,
     player_color_hex,
@@ -33,13 +34,18 @@ st.caption(
 st.caption("Online game views refresh automatically every 3 seconds.")
 
 
+SUIT_SYMBOLS = {
+    "Clubs": "♣︎",
+    "Diamonds": "♦︎",
+    "Hearts": "♥︎",
+    "Spades": "♠︎",
+}
+
+
 def card_label(card: Card) -> str:
     """Format face-card ranks as letters for compact hand and trick display."""
     rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
-    suit = {"Clubs": "♣", "Diamonds": "♦", "Hearts": "♥", "Spades": "♠"}.get(
-        card.suit.value, card.suit.value
-    )
-    return f"{rank}{suit}"
+    return f"{rank}{SUIT_SYMBOLS.get(card.suit.value, card.suit.value)}"
 
 
 def render_hand_cards(
@@ -50,7 +56,7 @@ def render_hand_cards(
     key_prefix: str = "hand",
     selected_card: Card | None = None,
 ) -> Card | None:
-    """Render card buttons; use compact notation when space is limited."""
+    """Render high-contrast card faces or compact, theme-aware suit notation."""
     if not cards:
         st.caption("No cards remaining.")
         return None
@@ -61,17 +67,23 @@ def render_hand_cards(
             <style>
             div[class*="st-key-play_card"] button {
                 min-height: 76px;
-                border: 1px solid #9a9a9a;
+                border: 1px solid #8c8c8c;
                 border-radius: 9px;
-                background: #fff;
-                color: #202020;
+                background: #fff !important;
+                color: #171717 !important;
+                -webkit-text-fill-color: #171717 !important;
                 font-size: 1.15rem;
-                font-weight: 650;
+                font-weight: 700;
                 white-space: pre-line;
                 line-height: 1.05;
                 text-align: center;
                 padding: 8px 4px;
-                box-shadow: 0 1px 3px #0002;
+                box-shadow: 0 1px 3px #0003;
+            }
+            div[class*="st-key-play_card"][class*="_Hearts_"] button,
+            div[class*="st-key-play_card"][class*="_Diamonds_"] button {
+                color: #c62828 !important;
+                -webkit-text-fill-color: #c62828 !important;
             }
             div[class*="st-key-play_card"] button:disabled { opacity: .38; }
             @media (max-width: 640px) {
@@ -87,7 +99,7 @@ def render_hand_cards(
         columns = st.columns(min(len(cards), 6 if compact else 5))
         for index, card in enumerate(cards):
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
-            suit = {"Clubs": "♣", "Diamonds": "♦", "Hearts": "♥", "Spades": "♠"}[card.suit.value]
+            suit = SUIT_SYMBOLS[card.suit.value]
             label = f"{rank}{suit}" if compact else f"{rank}\n{suit}"
             if card == selected_card:
                 label = f"✓ {label}"
@@ -102,20 +114,38 @@ def render_hand_cards(
         return None
 
     if compact:
-        st.write("　".join(card_label(card) for card in cards))
+        compact_cards = []
+        for card in cards:
+            red = card.suit in (Suit.HEARTS, Suit.DIAMONDS)
+            color_class = "fb-compact-red" if red else "fb-compact-black"
+            compact_cards.append(
+                f'<span class="fb-compact-card {color_class}">{html.escape(card_label(card))}</span>'
+            )
+        st.markdown(
+            """
+            <style>
+            .fb-compact-card { display:inline-block; margin:0 5px 5px 0; font-size:1.15rem;
+                font-weight:750; white-space:nowrap; }
+            .fb-compact-black { color:var(--text-color, #202020); }
+            .fb-compact-red { color:#e45d6b; }
+            </style>
+            <div>"""
+            + "".join(compact_cards)
+            + "</div>",
+            unsafe_allow_html=True,
+        )
         return None
 
-    suit_symbols = {"Clubs": "♣", "Diamonds": "♦", "Hearts": "♥", "Spades": "♠"}
     tiles = []
     for card in cards:
         red = card.suit in (Suit.HEARTS, Suit.DIAMONDS)
         color = "#c62828" if red else "#171717"
         rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
-        suit = suit_symbols[card.suit.value]
+        suit = SUIT_SYMBOLS[card.suit.value]
         tiles.append(
-            f'<div style="width:66px;height:94px;flex:0 0 66px;border:1px solid #b8b8b8;'
+            f'<div style="width:66px;height:94px;flex:0 0 66px;border:1px solid #aaa;'
             f"border-radius:7px;background:#fff;color:{color};padding:6px 7px;"
-            f"box-sizing:border-box;box-shadow:0 1px 3px #0002;display:flex;"
+            f"box-sizing:border-box;box-shadow:0 1px 3px #0003;display:flex;"
             f'flex-direction:column;justify-content:space-between;font-family:Arial,sans-serif">'
             f'<div style="font-size:21px;font-weight:700;line-height:1">{rank}</div>'
             f'<div style="font-size:37px;text-align:center;line-height:1">{suit}</div>'
@@ -128,6 +158,210 @@ def render_hand_cards(
         unsafe_allow_html=True,
     )
     return None
+
+
+def render_play_sequence(plays: list[dict], heading: str | None = None) -> None:
+    """Display played cards in actual play order using high-contrast card faces."""
+    if heading:
+        st.markdown(f"**{html.escape(heading)}**")
+    if not plays:
+        st.caption("No cards have been played yet.")
+        return
+    cards = []
+    for order, play in enumerate(plays, 1):
+        card = Card(Suit(play["suit"]), int(play["rank"]))
+        red = card.suit in (Suit.HEARTS, Suit.DIAMONDS)
+        ink = "#c62828" if red else "#171717"
+        name = html.escape(str(play["player"]))
+        rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
+        cards.append(
+            f'<div class="fb-sequence-item">'
+            f'<div class="fb-sequence-player">{order}. {name}</div>'
+            f'<div class="fb-sequence-card" style="color:{ink}">'
+            f'<span class="fb-sequence-rank">{rank}</span>'
+            f'<span class="fb-sequence-suit">{SUIT_SYMBOLS[card.suit.value]}</span>'
+            "</div></div>"
+        )
+    st.markdown(
+        """
+        <style>
+        .fb-sequence { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-start; }
+        .fb-sequence-item { min-width:70px; text-align:center; }
+        .fb-sequence-player { font-size:.78rem; font-weight:650; margin-bottom:4px;
+            color:var(--text-color, #222); overflow-wrap:anywhere; }
+        .fb-sequence-card { width:58px; height:78px; margin:auto; border-radius:8px;
+            border:1px solid #999; background:#fff; box-shadow:0 2px 5px #0003;
+            display:flex; flex-direction:column; justify-content:space-between;
+            padding:5px 7px; box-sizing:border-box; font-family:Arial,sans-serif; }
+        .fb-sequence-rank { text-align:left; font-size:18px; font-weight:800; }
+        .fb-sequence-suit { text-align:center; font-size:34px; line-height:1; }
+        </style>
+        <div class="fb-sequence">"""
+        + "".join(cards)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_visual_board(
+    state: dict,
+    players: list[str],
+    viewer_index: int,
+    active_index: int | None,
+    current_winner: int | None,
+) -> None:
+    """Render an optional square table: public counts, bids, played cards and trump only."""
+    player_count = len(players)
+    if not player_count:
+        return
+    hands = state.get("hands", {})
+    plays = state.get("trick_plays", [])
+    play_by_player = {int(play["player_index"]): play for play in plays}
+    play_order = {int(play["player_index"]): order for order, play in enumerate(plays, 1)}
+    leader_index = int(state.get("leader_index", 0))
+    seat_font = "0.72rem" if player_count > 8 else "0.82rem"
+    seat_markup = []
+    played_markup = []
+
+    for offset in range(player_count):
+        index = (viewer_index + offset) % player_count
+        angle = math.pi / 2 + (offset * 2 * math.pi / player_count)
+        radians = angle
+        seat_x = 50 + 36 * math.cos(radians)
+        seat_y = 50 + 36 * math.sin(radians)
+        card_x = 50 + 26 * math.cos(radians)
+        card_y = 50 + 26 * math.sin(radians)
+        player = players[index]
+        player_record = state["players"][index]
+        color = player_color_hex(player_record.get("color"))
+        bid = state.get("bids", {}).get(player, "—")
+        tricks = state.get("tricks", {}).get(player, 0)
+        card_count = len(hands.get(str(index), []))
+        backs = "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
+        markers = []
+        if index == leader_index:
+            markers.append("LEAD")
+        if index == active_index:
+            markers.append("TURN")
+        if index == current_winner:
+            markers.append("WILL WIN")
+        marker_html = "".join(
+            f'<span class="fb-board-marker">{marker}</span>' for marker in markers
+        )
+        seat_markup.append(
+            f'<div class="fb-board-seat" style="left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color}">'
+            f'<div class="fb-board-player">{html.escape(player)}</div>'
+            f'<div class="fb-board-stats">Bid <b>{html.escape(str(bid))}</b> · Tricks '
+            f"<b>{html.escape(str(tricks))}</b></div>"
+            f'<div class="fb-board-backs" aria-label="{card_count} cards remaining">'
+            f'{backs}<span class="fb-board-card-count">×{card_count}</span></div>'
+            f'<div class="fb-board-markers">{marker_html}</div></div>'
+        )
+        play = play_by_player.get(index)
+        if play:
+            card = Card(Suit(play["suit"]), int(play["rank"]))
+            red = card.suit in (Suit.HEARTS, Suit.DIAMONDS)
+            ink = "#c62828" if red else "#171717"
+            rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
+            played_markup.append(
+                f'<div class="fb-board-played" style="left:{card_x:.2f}%;top:{card_y:.2f}%;color:{ink}">'
+                f'<span class="fb-board-order">{play_order[index]}</span>'
+                f'<span class="fb-board-played-rank">{rank}</span>'
+                f'<span class="fb-board-played-suit">{SUIT_SYMBOLS[card.suit.value]}</span></div>'
+            )
+
+    trump_suit, trump_rank = state["trump_card"]
+    trump = Card(Suit(trump_suit), int(trump_rank))
+    trump_red = trump.suit in (Suit.HEARTS, Suit.DIAMONDS)
+    trump_ink = "#c62828" if trump_red else "#171717"
+    trump_label = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(trump.rank, str(trump.rank))
+    if state["status"] == "bidding":
+        center_turn = (
+            f"Bid: {html.escape(players[active_index])}" if active_index is not None else "Bidding"
+        )
+    elif state["status"] == "playing":
+        center_turn = (
+            f"Turn: {html.escape(players[active_index])}" if active_index is not None else "Playing"
+        )
+    else:
+        center_turn = html.escape(state["status"].replace("_", " ").title())
+    winner_note = (
+        f'<div class="fb-board-winner">Currently winning: {html.escape(players[current_winner])}</div>'
+        if current_winner is not None
+        else ""
+    )
+    st.markdown(
+        """
+        <style>
+        .fb-board { position:relative; width:100%; max-width:760px; aspect-ratio:1 / 1;
+            margin:8px auto 12px; overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
+            background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
+            box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
+        .fb-board:before { content:""; position:absolute; left:15%; top:15%; width:70%; height:70%;
+            border:1px solid #ffffff35; border-radius:50%; pointer-events:none; }
+        .fb-board-seat { position:absolute; z-index:3; transform:translate(-50%,-50%);
+            width:clamp(94px, 25%, 150px); box-sizing:border-box; text-align:center;
+            background:#092c21e8; border:2px solid; border-radius:11px; padding:5px 6px;
+            box-shadow:0 2px 7px #0007; font-size:var(--fb-seat-font); line-height:1.2; }
+        .fb-board-player { font-weight:800; overflow-wrap:anywhere; color:#fff; }
+        .fb-board-stats { margin-top:3px; color:#f2f6f3; white-space:nowrap; }
+        .fb-board-backs { display:flex; justify-content:center; align-items:center; margin:5px auto 2px;
+            min-height:24px; }
+        .fb-board-card-back { display:inline-block; width:15px; height:22px; flex:0 0 15px;
+            margin-left:-7px; border:1px solid #e8eef6; border-radius:3px;
+            background:repeating-linear-gradient(45deg,#164d7d 0 3px,#f1f4fa 3px 4px); }
+        .fb-board-card-back:first-child { margin-left:0; }
+        .fb-board-card-count { margin-left:5px; font-size:.72rem; font-weight:750; color:#fff; }
+        .fb-board-markers { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }
+        .fb-board-marker { background:#f4e7bd; color:#382b13; border-radius:4px;
+            padding:2px 4px; font-size:.59rem; font-weight:900; }
+        .fb-board-played { position:absolute; z-index:4; transform:translate(-50%,-50%);
+            display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;
+            width:48px; height:66px; padding:4px 5px; border-radius:7px; border:1px solid #aaa;
+            background:#fff; box-shadow:0 2px 7px #0008; font-family:Arial,sans-serif; }
+        .fb-board-order { position:absolute; right:-7px; top:-8px; border-radius:50%; width:17px; height:17px;
+            line-height:17px; text-align:center; background:#f4d35e; color:#222; font-size:11px; font-weight:900; }
+        .fb-board-played-rank { font-size:15px; font-weight:900; }
+        .fb-board-played-suit { font-size:29px; text-align:center; line-height:1; }
+        .fb-board-center { position:absolute; z-index:2; left:50%; top:50%; transform:translate(-50%,-50%);
+            width:116px; min-height:126px; box-sizing:border-box; padding:7px 6px;
+            display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+            border-radius:13px; border:1px solid #ffffff70; background:#092c21eb;
+            color:#fff; text-align:center; font-size:.72rem; box-shadow:0 2px 7px #0006; }
+        .fb-board-trump-card { width:48px; height:68px; background:#fff; color:TRUMP_INK;
+            border:1px solid #aaa; border-radius:6px; padding:4px; box-sizing:border-box;
+            display:flex; flex-direction:column; justify-content:space-between; font-family:Arial,sans-serif; }
+        .fb-board-trump-rank { font-size:15px; font-weight:900; text-align:left; }
+        .fb-board-trump-suit { font-size:29px; line-height:1; text-align:center; }
+        .fb-board-winner { font-size:.66rem; color:#ffe99a; font-weight:700; }
+        @media (max-width:520px) {
+            .fb-board { border-width:4px; border-radius:18px; }
+            .fb-board-seat { width:clamp(88px, 27%, 120px); padding:4px 3px; }
+            .fb-board-center { width:94px; min-height:112px; font-size:.63rem; }
+            .fb-board-played { width:42px; height:58px; padding:3px 4px; }
+            .fb-board-played-rank { font-size:13px; }
+            .fb-board-played-suit { font-size:25px; }
+            .fb-board-trump-card { width:40px; height:58px; }
+            .fb-board-trump-rank { font-size:13px; }
+            .fb-board-trump-suit { font-size:25px; }
+            .fb-board-card-back { width:12px; flex-basis:12px; margin-left:-6px; }
+        }
+        </style>
+        """.replace("TRUMP_INK", trump_ink)
+        + f'<div class="fb-board" style="--fb-seat-font:{seat_font}">'
+        + "".join(seat_markup)
+        + "".join(played_markup)
+        + '<div class="fb-board-center"><b>TRUMP</b>'
+        + f'<div class="fb-board-trump-card" style="color:{trump_ink}">'
+        + f'<span class="fb-board-trump-rank">{trump_label}</span>'
+        + f'<span class="fb-board-trump-suit">{SUIT_SYMBOLS[trump.suit.value]}</span></div>'
+        + f"<div>{center_turn}</div>{winner_note}</div></div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Your seat is at the bottom. Players are arranged clockwise; face-up cards show the current trick. "
+        "Other players' hands are shown only as card backs and counts."
+    )
 
 
 # Optional private-repository backup settings are stored in Streamlit Secrets.
@@ -209,7 +443,7 @@ def render_landing_page():
             host_username = st.text_input("Host username")
             host_color = st.selectbox(
                 "Host player color",
-                list(PLAYER_COLORS),
+                list(PLAYER_COLOR_DEFAULT_ORDER),
                 format_func=lambda color: color,
             )
             game_mode_label = st.selectbox("Game type", list(mode_labels))
@@ -260,7 +494,9 @@ def render_landing_page():
             canonical_player_color(player.get("color"))
             for player in (room_preview or {}).get("players", [])
         }
-        available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
+        available_colors = [
+            color for color in PLAYER_COLOR_DEFAULT_ORDER if color not in used_colors
+        ]
         with st.form("join_room"):
             name_input = clean_player_name(st.text_input("Username"))
             pin_input = st.text_input("Choose/enter your player PIN (if required)", type="password")
@@ -606,7 +842,9 @@ def render_room(code: str, name: str):
                 used_colors = {
                     canonical_player_color(player.get("color")) for player in state["players"]
                 }
-                available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
+                available_colors = [
+                    color for color in PLAYER_COLOR_DEFAULT_ORDER if color not in used_colors
+                ]
                 with st.form(f"add_local_player_{code}"):
                     local_name_input = clean_player_name(st.text_input("Player username"))
                     local_color = st.selectbox(
@@ -743,7 +981,7 @@ def render_room(code: str, name: str):
             mobile_hand_col, mobile_mat_col = st.columns(2)
             with mobile_hand_col:
                 show_hand_mobile = st.checkbox(
-                    "Your hand", value=False, key=f"mobile_show_hand_{code}"
+                    "Your hand", value=True, key=f"mobile_show_hand_v2_{code}"
                 )
             with mobile_mat_col:
                 show_mat_mobile = st.checkbox("Game mat", value=True, key=f"mobile_show_mat_{code}")
@@ -977,43 +1215,24 @@ def render_room(code: str, name: str):
     if mat_col is not None:
         with mat_col:
             st.markdown("## Game mat")
-            st.write(f"**Round:** {round_no} cards — **{direction}**")
-            trump_suit, trump_rank = state["trump_card"]
-            st.write("**Trump card:**")
-            render_hand_cards(
-                [Card(Suit(trump_suit), int(trump_rank))],
-                compact=not show_card_faces,
+            st.radio(
+                "Game mat display",
+                ["Player table", "Visual board"],
+                horizontal=True,
+                key=f"game_mat_view_{code}",
+                help="Switch between the detailed player table and a table-style board view.",
+            )
+            visual_board = (
+                st.session_state.get(f"game_mat_view_{code}", "Player table") == "Visual board"
             )
             leader_index = state["leader_index"]
-            st.write(f"**Led by:** {players[leader_index]}")
             active_index = None
             if state["status"] == "bidding":
                 active_index = state["bid_order"][state["bid_turn"]]
-                st.write(f"**Bid turn:** {players[active_index]}")
             elif state["status"] == "playing":
                 active_index = state["current_turn"]
-                st.write(f"**Current turn:** {players[active_index]}")
-            else:
-                st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
 
             current_plays = state["trick_plays"]
-            # Grouped player table: identity | cumulative/bid/tricks | current trick | last trick.
-            st.markdown("### Player table")
-            st.caption(
-                "WILL WIN means the player currently holds the highest card in the trick being played; "
-                "it is not a prediction of their final game result. Markers can appear together."
-            )
-            player_order = [
-                (leader_index + offset) % len(players) for offset in range(len(players))
-            ]
-            current_plays = state["trick_plays"]
-            latest_trick = state["trick_history"][-1] if state["trick_history"] else None
-            current_by_player = {play["player_index"]: play for play in current_plays}
-            last_by_player = (
-                {play["player_index"]: play for play in latest_trick["plays"]}
-                if latest_trick
-                else {}
-            )
             current_winner = (
                 trick_winner(
                     [
@@ -1025,95 +1244,147 @@ def render_room(code: str, name: str):
                 if current_plays
                 else None
             )
-            last_leader = latest_trick["plays"][0]["player_index"] if latest_trick else None
-            last_winner = (
-                next(
-                    (
-                        play["player_index"]
-                        for play in latest_trick["plays"]
-                        if play["player"] == latest_trick["winner"]
-                    ),
-                    None,
-                )
-                if latest_trick
-                else None
-            )
 
-            def suit_color(card_play):
-                return "#c62828" if card_play["suit"] in ("Hearts", "Diamonds") else "#202020"
+            trump_suit, trump_rank = state["trump_card"]
+            trump_card = Card(Suit(trump_suit), int(trump_rank))
+            trump_col, trick_col = st.columns([1, 3], vertical_alignment="center")
+            with trump_col:
+                st.markdown("**Trump card**")
+                render_hand_cards([trump_card], compact=not show_card_faces)
+            with trick_col:
+                render_play_sequence(current_plays, "Cards played this trick — in play order")
+                if current_winner is not None:
+                    st.caption(f"Currently winning this trick: {players[current_winner]}")
 
-            def played_card(card_play):
-                if not card_play:
-                    return "—"
-                return card_label(Card(Suit(card_play["suit"]), int(card_play["rank"])))
+            st.write(f"**Led by:** {players[leader_index]}")
+            if active_index is not None:
+                phase_label = "Bid turn" if state["status"] == "bidding" else "Current turn"
+                st.write(f"**{phase_label}:** {players[active_index]}")
+            else:
+                st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
 
-            headers = [
-                ("Player", 1),
-                ("Cumulative score", 1),
-                ("Bid called", 1),
-                ("Tricks won", 1),
-                ("Current card", 1),
-                ("Current markers", 1),
-                ("Last trick card", 1),
-                ("Last trick markers", 1),
-            ]
-            html_rows = [
-                '<div style="width:100%;overflow-x:auto">',
-                '<table style="width:100%;min-width:850px;border-collapse:collapse;font-size:0.92rem">',
-                '<thead><tr style="background:var(--secondary-background-color)">',
-                '<th colspan="1" style="padding:9px;text-align:left;border-bottom:3px solid var(--text-color)">1 · Player</th>',
-                '<th colspan="3" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">2 · Cumulative score + Bid + Tricks</th>',
-                '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">3 · Current card played + Current markers</th>',
-                '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">4 · Last trick card + markers</th>',
-                "</tr><tr>",
-            ]
-            for col_index, (heading, _) in enumerate(headers):
-                separator = (
-                    "border-left:3px solid var(--text-color);" if col_index in (1, 4, 6) else ""
+            if visual_board:
+                render_visual_board(
+                    state,
+                    players,
+                    player_index,
+                    active_index,
+                    current_winner,
                 )
-                html_rows.append(
-                    f'<th style="padding:7px;text-align:left;border-bottom:1px solid #888;{separator}">{heading}</th>'
+            else:
+                # Grouped player table: identity | cumulative/bid/tricks | current trick | last trick.
+                st.markdown("### Player table")
+                st.caption(
+                    "WILL WIN means the player currently holds the highest card in the trick being played; "
+                    "it is not a prediction of their final game result. Markers can appear together."
                 )
-            html_rows.append("</tr></thead><tbody>")
-            for index in player_order:
-                player = players[index]
-                player_record = state["players"][index]
-                color = player_color_hex(player_record.get("color"))
-                current_play = current_by_player.get(index)
-                last_play = last_by_player.get(index)
-                current_markers = []
-                if index == leader_index:
-                    current_markers.append("LEAD")
-                if index == active_index:
-                    current_markers.append("TURN")
-                if index == current_winner:
-                    current_markers.append("WILL WIN")
-                last_markers = []
-                if index == last_leader:
-                    last_markers.append("LED")
-                if index == last_winner:
-                    last_markers.append("WON")
-                values = [
-                    f'<span style="font-weight:700;color:{color}">{html.escape(player)}</span>',
-                    str(state["scores"].get(player, 0)),
-                    str(state["bids"].get(player, "—")),
-                    str(state["tricks"].get(player, 0)),
-                    f'<span style="font-weight:700;color:{suit_color(current_play) if current_play else "inherit"}">{played_card(current_play)}</span>',
-                    " · ".join(current_markers) or "—",
-                    f'<span style="font-weight:700;color:{suit_color(last_play) if last_play else "inherit"}">{played_card(last_play)}</span>',
-                    " · ".join(last_markers) or "—",
+                player_order = [
+                    (leader_index + offset) % len(players) for offset in range(len(players))
                 ]
-                html_rows.append("<tr>")
-                for col_index, value in enumerate(values):
+                latest_trick = state["trick_history"][-1] if state["trick_history"] else None
+                current_by_player = {play["player_index"]: play for play in current_plays}
+                last_by_player = (
+                    {play["player_index"]: play for play in latest_trick["plays"]}
+                    if latest_trick
+                    else {}
+                )
+                last_leader = latest_trick["plays"][0]["player_index"] if latest_trick else None
+                last_winner = (
+                    next(
+                        (
+                            play["player_index"]
+                            for play in latest_trick["plays"]
+                            if play["player"] == latest_trick["winner"]
+                        ),
+                        None,
+                    )
+                    if latest_trick
+                    else None
+                )
+
+                def suit_color(card_play):
+                    return (
+                        "#e45d6b"
+                        if card_play["suit"] in ("Hearts", "Diamonds")
+                        else "var(--text-color, #202020)"
+                    )
+
+                def played_card(card_play):
+                    if not card_play:
+                        return "—"
+                    return html.escape(
+                        card_label(Card(Suit(card_play["suit"]), int(card_play["rank"])))
+                    )
+
+                headers = [
+                    "Player",
+                    "Cumulative score",
+                    "Bid called",
+                    "Tricks won",
+                    "Current card",
+                    "Current markers",
+                    "Last trick card",
+                    "Last trick markers",
+                ]
+                html_rows = [
+                    '<div style="width:100%;overflow-x:auto">',
+                    '<table style="width:100%;min-width:850px;border-collapse:collapse;font-size:0.92rem;color:var(--text-color)">',
+                    '<thead><tr style="background:var(--secondary-background-color)">',
+                    '<th colspan="1" style="padding:9px;text-align:left;border-bottom:3px solid var(--text-color)">1 · Player</th>',
+                    '<th colspan="3" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">2 · Cumulative score + Bid + Tricks</th>',
+                    '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">3 · Current card played + Current markers</th>',
+                    '<th colspan="2" style="padding:9px;text-align:center;border-left:3px solid var(--text-color);border-bottom:3px solid var(--text-color)">4 · Last trick card + markers</th>',
+                    "</tr><tr>",
+                ]
+                for col_index, heading in enumerate(headers):
                     separator = (
                         "border-left:3px solid var(--text-color);" if col_index in (1, 4, 6) else ""
                     )
                     html_rows.append(
-                        f'<td style="padding:8px;border-bottom:1px solid #9995;{separator}">{value}</td>'
+                        f'<th style="padding:7px;text-align:left;border-bottom:1px solid var(--text-color);{separator}">{heading}</th>'
                     )
-                html_rows.append("</tr>")
-            html_rows.append("</tbody></table></div>")
-            st.markdown("".join(html_rows), unsafe_allow_html=True)
+                html_rows.append("</tr></thead><tbody>")
+                for index in player_order:
+                    player = players[index]
+                    player_record = state["players"][index]
+                    color = player_color_hex(player_record.get("color"))
+                    current_play = current_by_player.get(index)
+                    last_play = last_by_player.get(index)
+                    current_markers = []
+                    if index == leader_index:
+                        current_markers.append("LEAD")
+                    if index == active_index:
+                        current_markers.append("TURN")
+                    if index == current_winner:
+                        current_markers.append("WILL WIN")
+                    last_markers = []
+                    if index == last_leader:
+                        last_markers.append("LED")
+                    if index == last_winner:
+                        last_markers.append("WON")
+                    values = [
+                        f'<span style="font-weight:700;color:{color}">{html.escape(player)}</span>',
+                        str(state["scores"].get(player, 0)),
+                        str(state["bids"].get(player, "—")),
+                        str(state["tricks"].get(player, 0)),
+                        f'<span style="font-size:1.15rem;font-weight:800;color:{suit_color(current_play) if current_play else "inherit"}">{played_card(current_play)}</span>',
+                        " · ".join(current_markers) or "—",
+                        f'<span style="font-size:1.15rem;font-weight:800;color:{suit_color(last_play) if last_play else "inherit"}">{played_card(last_play)}</span>',
+                        " · ".join(last_markers) or "—",
+                    ]
+                    html_rows.append("<tr>")
+                    for col_index, value in enumerate(values):
+                        separator = (
+                            "border-left:3px solid var(--text-color);"
+                            if col_index in (1, 4, 6)
+                            else ""
+                        )
+                        html_rows.append(
+                            f'<td style="padding:8px;border-bottom:1px solid var(--text-color);{separator}">{value}</td>'
+                        )
+                    html_rows.append("</tr>")
+                html_rows.append("</tbody></table></div>")
+                st.markdown("".join(html_rows), unsafe_allow_html=True)
 
             if state["status"] != "bidding":
                 bid_total = sum(int(value) for value in state["bids"].values())
@@ -1124,31 +1395,30 @@ def render_room(code: str, name: str):
                     )
                 elif difference < 0:
                     st.info(
-                        f"Undercalled by {abs(difference)}: bids total {bid_total}, but {round_no} trick(s) are available."
+                        f"Undercalled by {abs(difference)}: bids total {bid_total}, but only {round_no} trick(s) are available."
                     )
                 else:
                     st.info("Exactly called: total bids match the number of available tricks.")
 
-            if current_plays:
-                st.caption("Previous trick remains available while this trick is in progress.")
-                if len(state["trick_history"]) > 0:
-                    previous = state["trick_history"][-1]
-                    previous_cards = " · ".join(
-                        f"{play['player']}: {card_label(Card(Suit(play['suit']), int(play['rank'])))}"
-                        for play in previous["plays"]
-                    )
-                    st.info(f"Previous trick — {previous_cards} — {previous['winner']} won")
-            else:
-                st.caption("No cards played in this trick yet.")
-
-            if state["trick_history"]:
-                with st.expander("All previous tricks"):
-                    for number, trick in enumerate(state["trick_history"], 1):
-                        cards = ", ".join(
-                            f"{play['player']}: {card_label(Card(Suit(play['suit']), int(play['rank'])))}"
-                            for play in trick["plays"]
+            completed_tricks = state["trick_history"]
+            if completed_tricks or current_plays:
+                with st.expander(
+                    f"All cards played this round ({sum(len(trick['plays']) for trick in completed_tricks) + len(current_plays)} cards)",
+                    expanded=False,
+                ):
+                    for number, trick in enumerate(completed_tricks, 1):
+                        lead_name = trick["plays"][0]["player"] if trick["plays"] else "—"
+                        st.markdown(
+                            f"**Trick {number} · Led by {html.escape(lead_name)} · Won by {html.escape(trick['winner'])}**"
                         )
-                        st.write(f"Trick {number}: {cards} — **{trick['winner']} won**")
+                        render_play_sequence(trick["plays"])
+                    if current_plays:
+                        st.markdown(
+                            f"**Current trick · {len(current_plays)} of {len(players)} cards played**"
+                        )
+                        render_play_sequence(current_plays)
+            else:
+                st.caption("No cards have been played in this round yet.")
 
 
 if "room_code" in st.session_state:

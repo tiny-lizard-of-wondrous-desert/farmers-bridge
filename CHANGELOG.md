@@ -82,3 +82,9 @@ Notable changes to gameplay, scoring, interfaces and developer tooling.
 - Added local physical-card score entry and local Pygame pass-and-play choices to the same initial **Create a lobby** workflow as online games. The host adds local players and starts with at least two players.
 - Added host-reviewed manual bid/trick phases for physical-card score-entry games and a resumable Pygame launcher for local pass-and-play.
 - Updated `uv` configuration to use the `dev` dependency group and `local`/`online` optional extras, with one combined `requirements.txt` export.
+
+- Mobile online view now defaults to showing the player's hand and game mat together.
+- Improved dark-theme contrast for compact suit symbols, card buttons and played-card displays.
+- Added a larger ordered current-trick card display beside the trump card and a collapsed per-round history grouped by trick.
+- Added an optional online visual board showing the trump card centrally, players around a square felt-style mat, public bid/trick/card counts, and current played cards. Opponents' private card faces are never exposed.
+- Reordered default player-color choices for greater visual separation while preserving saved color names and legacy color-index mappings.

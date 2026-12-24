@@ -8,7 +8,7 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 ### First considerations fixes
 
 - [x] Colors show descriptive names, not only hex codes (for example, Crimson Red, Seafoam and Cobalt Blue).
-- [x] Mobile defaults to the game mat, with separate Hand and Game Mat checkboxes; players can select either or both.
+- [x] Mobile defaults to showing both panels, with **Your hand** checked by default and separate Hand and Game Mat checkboxes; players can select either or both.
 - [x] Card selection displays the rank and suit clearly in the card face.
 - [x] Selecting a card stages it; players can change or clear the selection before pressing **Submit card**.
 - [x] Cards that cannot legally be played remain visible but greyed out and disabled.
@@ -21,12 +21,11 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 
 ### Possible considerations (reviewed)
 
-Both suggestions are now covered by the implementation above:
+The player table remains the detailed default, and online players can now switch the game mat to a second **Visual board** view. The board places the trump card in the center, seats players clockwise around a felt-style square, shows each player's bid/tricks and remaining-card backs, and places face-up cards near the player who played them. The logged-in player's own hand remains in the private Hand panel; opponents' card faces are never rendered.
 
-- The player table is ordered from the current leader, with a separate "LEAD" marker and independent current-player marker. This makes play order easier to follow. The trade-off is that row positions move when the leader changes; keeping a fixed seat order would be more spatially consistent but harder to follow during a trick.
-- Desktop keeps the hand close to the game mat in an adjustable split view; detected mobile browsers use separate Hand and Game Mat checkboxes, allowing either panel or both. This avoids narrow side-by-side panels on phones while retaining the option to show both. User-agent detection can misclassify tablets or unusual browsers, so the same panel controls remain available as a fallback.
+The visual board is a moderate-complexity presentation layer because it reuses the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the existing Player table remains preferable for larger groups and narrow devices. The board adds a more intuitive spatial view but uses more screen space and may need further visual tuning after real-device testing.
 
-No additional behavior was added for this section because the existing fixes and "Next" items already implement both suggestions without introducing another competing layout mode.
+A collapsed **All cards played this round** history now groups cards chronologically by trick, showing play order, leader and winner. This makes previously played cards easier to review without keeping a long list permanently open. The trade-off is an additional expander when players want to inspect prior tricks.
 
 ## Project layout
 

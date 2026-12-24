@@ -76,6 +76,63 @@ PLAYER_COLORS = {
     "Slate Gray": "#708090",
 }
 
+# Keep the saved palette and legacy index mapping stable, but present the
+# default choices in a hue-spread order so adjacent players look distinct.
+PLAYER_COLOR_DEFAULT_ORDER = (
+    "Crimson Red",
+    "Chartreuse",
+    "Violet",
+    "Teal",
+    "Amber",
+    "Mauve",
+    "Pear Green",
+    "Indigo",
+    "Chocolate Brown",
+    "Aqua Blue",
+    "Azure Blue",
+    "Pumpkin Orange",
+    "Hot Pink",
+    "Jade Green",
+    "Coral Pink",
+    "Magenta",
+    "Plum",
+    "Sky Blue",
+    "Taupe",
+    "Burgundy",
+    "Kelly Green",
+    "Seafoam",
+    "Mint Green",
+    "Fern Green",
+    "Cocoa Brown",
+    "Amethyst",
+    "Cobalt Blue",
+    "Raspberry",
+    "Lemon Yellow",
+    "Periwinkle",
+    "Orchid",
+    "Mustard",
+    "Moss Green",
+    "Rose Pink",
+    "Maroon",
+    "Burnt Orange",
+    "Vermilion",
+    "Turquoise",
+    "Emerald Green",
+    "Berry",
+    "Tangerine",
+    "Fuchsia",
+    "Olive Green",
+    "Royal Blue",
+    "Slate Gray",
+    "Ruby Red",
+    "Lavender",
+    "Salmon",
+    "Golden Yellow",
+    "Cerulean",
+    "Sapphire Blue",
+    "Lime Green",
+)
+
 # Older rooms used generic labels; retain their display colors when reconnecting.
 LEGACY_PLAYER_COLORS = {
     f"Color {index + 1:02d}": color_name for index, color_name in enumerate(PLAYER_COLORS)
@@ -160,7 +217,8 @@ class OnlineRoomStore:
             name: f"{secrets.randbelow(1_000_000):06d}" if require_pins else "" for name in clean
         }
         selected_colors = player_colors or [
-            list(PLAYER_COLORS)[i % len(PLAYER_COLORS)] for i in range(len(clean))
+            PLAYER_COLOR_DEFAULT_ORDER[i % len(PLAYER_COLOR_DEFAULT_ORDER)]
+            for i in range(len(clean))
         ]
         if len(selected_colors) != len(clean) or any(
             color not in PLAYER_COLORS for color in selected_colors
@@ -269,7 +327,9 @@ class OnlineRoomStore:
             used_colors = {
                 canonical_player_color(player.get("color")) for player in state["players"]
             }
-            available_colors = [color for color in PLAYER_COLORS if color not in used_colors]
+            available_colors = [
+                color for color in PLAYER_COLOR_DEFAULT_ORDER if color not in used_colors
+            ]
             selected_color = player_color or (available_colors[0] if available_colors else None)
             if selected_color not in PLAYER_COLORS or selected_color in used_colors:
                 raise ValueError("Choose an available player color.")
