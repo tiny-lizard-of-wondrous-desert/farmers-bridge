@@ -1,6 +1,5 @@
 # Release checklist
 
-
 ## Current environment notes
 
 The source tests and Python compilation pass in the provided environment. The attached `.python-version`

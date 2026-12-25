@@ -68,7 +68,7 @@ def render_hand_cards(
             return None, False, False
         return None
     allowed = set(allowed_cards or [])
-    card_width_px = max(44, min(104, int(card_width_px)))
+    card_width_px = max(40, min(120, int(card_width_px)))
     card_height_px = round(card_width_px * 1.46)
 
     if clickable:
@@ -291,9 +291,11 @@ def render_visual_board(
     play_by_player = {int(play["player_index"]): play for play in plays}
     play_order = {int(play["player_index"]): order for order, play in enumerate(plays, 1)}
     leader_index = int(state.get("leader_index", 0))
-    base_seat_font = 0.72 if player_count > 8 else 0.82
-    seat_font = f"{base_seat_font * max(0.70, min(1.30, text_scale_pct / 100)):.2f}rem"
-    center_font = f"{0.72 * max(0.70, min(1.30, text_scale_pct / 100)):.2f}rem"
+    board_font_factor = max(0.78, min(1.0, float(board_scale_pct) / 100))
+    text_factor = max(0.70, min(1.35, float(text_scale_pct) / 100))
+    base_seat_font = 0.72 if player_count > 8 else 0.86
+    seat_font = f"{base_seat_font * board_font_factor * text_factor:.2f}rem"
+    center_font = f"{0.76 * board_font_factor * text_factor:.2f}rem"
     seat_markup = []
     played_markup = []
 
@@ -397,19 +399,26 @@ def render_visual_board(
         if current_winner is not None
         else ""
     )
+    board_shell_scale = 100 if integrated_mat else max(50, min(100, int(board_scale_pct)))
+    board_aspect = max(0.9, min(2.0, float(aspect_ratio)))
+    min_board_width = (
+        max(0, min(1600, round(player_count * 88 * text_factor))) if player_count > 8 else 0
+    )
     st.markdown(
         """
         <style>
-        .fb-board-scroll { width:100%; max-width:100%; overflow-x:auto; overflow-y:hidden;
-            overscroll-behavior-x:contain; padding:2px 0 8px; }
-        .fb-board { position:relative; width:max(BOARD_SCALE%, BOARD_MIN_WIDTHpx); max-width:1400px;
-            aspect-ratio:BOARD_ASPECT / 1; min-height:260px;
-            margin:8px auto 12px; overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
+        .fb-board-scroll { display:block; width:100%; max-width:100%; min-width:0;
+            overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding:2px 0 8px; }
+        .fb-board-size-shell { display:block; width:BOARD_SCALE%; min-width:BOARD_MIN_WIDTHpx;
+            max-width:1400px; margin:8px auto 12px; box-sizing:border-box; }
+        .fb-board { position:relative; display:block; width:100%; max-width:none;
+            height:auto; min-height:150px; aspect-ratio:BOARD_ASPECT / 1; box-sizing:border-box;
+            overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
             background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
             box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
         .fb-board-integrated { border:0 !important; border-radius:0 !important;
-            background:transparent !important; box-shadow:none !important;
-            margin:0 auto 4px !important; }
+            background:transparent !important; box-shadow:none !important; }
+        .fb-board-integrated-shell { margin-top:0 !important; margin-bottom:4px !important; }
         .fb-board:before { content:""; position:absolute; left:15%; top:15%; width:70%; height:70%;
             border:1px solid #ffffff35; border-radius:50%; pointer-events:none; }
         .fb-board-seat { position:absolute; z-index:3; transform:translate(-50%,-50%);
@@ -458,7 +467,7 @@ def render_visual_board(
         .fb-board-trump-suit { font-size:29px; line-height:1; text-align:center; }
         .fb-board-winner { font-size:.66rem; color:#ffe99a; font-weight:700; }
         @media (max-width:520px) {
-            .fb-board { border-width:4px; border-radius:18px; }
+            .fb-board { border-width:4px; border-radius:18px; min-height:150px; }
             .fb-board-seat { width:clamp(88px, 27%, 120px); padding:4px 3px; }
             .fb-board-viewer-seat { width:94%; padding:4px; }
             .fb-board-center { width:94px; min-height:112px; }
@@ -472,20 +481,11 @@ def render_visual_board(
         }
         </style>
         """.replace("TRUMP_INK", trump_ink)
-        .replace("BOARD_SCALE", str(max(50, min(100, int(board_scale_pct)))))
-        .replace("BOARD_ASPECT", f"{max(0.8, min(1.6, float(aspect_ratio))):.2f}")
-        .replace(
-            "BOARD_MIN_WIDTH",
-            str(
-                max(
-                    0,
-                    min(1300, round(player_count * 88 * max(0.70, min(1.30, text_scale_pct / 100))))
-                    if player_count > 8
-                    else 0,
-                )
-            ),
-        )
+        .replace("BOARD_SCALE", str(board_shell_scale))
+        .replace("BOARD_ASPECT", f"{board_aspect:.2f}")
+        .replace("BOARD_MIN_WIDTH", str(min_board_width))
         + '<div class="fb-board-scroll">'
+        + f'<div class="fb-board-size-shell{" fb-board-integrated-shell" if integrated_mat else ""}">'
         + f'<div class="fb-board{" fb-board-integrated" if integrated_mat else ""}" style="--fb-seat-font:{seat_font};--fb-center-font:{center_font}">'
         + "".join(seat_markup)
         + "".join(played_markup)
@@ -493,7 +493,7 @@ def render_visual_board(
         + f'<div class="fb-board-trump-card" style="color:{trump_ink}">'
         + f'<span class="fb-board-trump-rank">{trump_label}</span>'
         + f'<span class="fb-board-trump-suit">{SUIT_SYMBOLS[trump.suit.value]}</span></div>'
-        + f"<div>{center_turn}</div>{winner_note}</div></div></div>",
+        + f"<div>{center_turn}</div>{winner_note}</div></div></div></div>",
         unsafe_allow_html=True,
     )
     if not integrated_mat:
@@ -1736,15 +1736,11 @@ def render_room(code: str, name: str):
         if st.button("Current scores", use_container_width=True):
             show_scores(state["scores"], players[state["dealer_index"]], state["round_results"])
 
-    view_key = f"game_view_mode_{code}"
+    view_key = f"game_view_mode_v2_{code}"
     if view_key not in st.session_state:
-        # Carry the previous visual-board selection into the new three-layout selector.
-        previous_mat_view = st.session_state.get(f"game_mat_view_{code}", "Player table")
-        st.session_state[view_key] = (
-            "Visual game mat"
-            if previous_mat_view == "Visual board"
-            else "Split screen: hand + table"
-        )
+        # New and existing room sessions open on the visual game mat after this update.
+        # The new key intentionally avoids reviving a stale table-view default.
+        st.session_state[view_key] = "Visual game mat"
     view_options = [
         "Visual game mat",
         "Split screen: hand + game mat",
@@ -1783,22 +1779,22 @@ def render_room(code: str, name: str):
             )
         with size_col:
             board_scale_pct = st.slider(
-                "Game mat size (% of panel)",
+                "Game mat width (% of panel)",
                 min_value=50,
                 max_value=100,
                 value=100,
                 step=5,
-                key=f"visual_board_scale_{code}",
-                help="Scales the mat inside the available game panel. Works together with the panel split.",
+                key=f"visual_board_scale_v2_{code}",
+                help="Panel split sets the column width; this slider then sets the board width within that column.",
             )
         with shape_col:
             aspect_value = st.slider(
-                "Mat shape — width / height (%)",
-                min_value=80,
-                max_value=160,
-                value=125,
+                "Mat width ÷ height (%)",
+                min_value=90,
+                max_value=200,
+                value=140,
                 step=5,
-                key=f"visual_board_aspect_{code}",
+                key=f"visual_board_aspect_v2_{code}",
             )
             board_aspect_ratio = aspect_value / 100
         with text_col:
@@ -1811,27 +1807,25 @@ def render_room(code: str, name: str):
                 key=f"visual_board_text_{code}",
             )
     elif has_visual_board:
-        size_col, shape_col, text_col = st.columns(3)
-        with size_col:
+        if mobile_client:
             board_scale_pct = st.slider(
-                "Game mat size (% of available width)",
+                "Game mat width (% of screen)",
                 min_value=50,
                 max_value=100,
                 value=100,
                 step=5,
-                key=f"visual_board_scale_{code}",
+                key=f"visual_board_scale_v2_{code}",
+                help="Changes the width of the entire felt surface, including your hand and controls.",
             )
-        with shape_col:
             aspect_value = st.slider(
-                "Mat shape — width / height (%)",
-                min_value=80,
-                max_value=160,
-                value=125,
+                "Mat width ÷ height (%)",
+                min_value=90,
+                max_value=200,
+                value=140,
                 step=5,
-                key=f"visual_board_aspect_{code}",
+                key=f"visual_board_aspect_v2_{code}",
             )
             board_aspect_ratio = aspect_value / 100
-        with text_col:
             board_text_scale_pct = st.slider(
                 "Game mat text size (%)",
                 min_value=70,
@@ -1840,6 +1834,37 @@ def render_room(code: str, name: str):
                 step=5,
                 key=f"visual_board_text_{code}",
             )
+        else:
+            size_col, shape_col, text_col = st.columns(3)
+            with size_col:
+                board_scale_pct = st.slider(
+                    "Game mat width (% of available screen)",
+                    min_value=50,
+                    max_value=100,
+                    value=100,
+                    step=5,
+                    key=f"visual_board_scale_v2_{code}",
+                    help="Changes the width of the whole felt mat and hand panel, not just the drawing inside it.",
+                )
+            with shape_col:
+                aspect_value = st.slider(
+                    "Mat width ÷ height (%)",
+                    min_value=90,
+                    max_value=200,
+                    value=140,
+                    step=5,
+                    key=f"visual_board_aspect_v2_{code}",
+                )
+                board_aspect_ratio = aspect_value / 100
+            with text_col:
+                board_text_scale_pct = st.slider(
+                    "Game mat text size (%)",
+                    min_value=70,
+                    max_value=130,
+                    value=100,
+                    step=5,
+                    key=f"visual_board_text_{code}",
+                )
     elif split_mode and not mobile_client:
         ratio = st.slider(
             "Panel split — hand / table (%)",
@@ -1867,6 +1892,7 @@ def render_room(code: str, name: str):
         compact_hand: bool = False,
         embedded_in_board: bool = False,
         card_width_px: int = 68,
+        max_cards_per_row: int | None = None,
     ):
         render_hand_and_actions(
             code=code,
@@ -1881,7 +1907,9 @@ def render_room(code: str, name: str):
             bordered=not embedded_in_board,
             section_title=("THIS IS YOUR HAND" if embedded_in_board else "Your hand"),
             card_width_px=card_width_px,
-            max_cards_per_row=5 if mobile_client else 8,
+            max_cards_per_row=(
+                max_cards_per_row if max_cards_per_row is not None else (5 if mobile_client else 8)
+            ),
             embedded_in_board=embedded_in_board,
         )
 
@@ -1924,52 +1952,105 @@ def render_room(code: str, name: str):
         )
 
     if view_mode == "Visual game mat":
-        # Render the live hand and all phase controls inside the same felt surface as
-        # the board. Streamlit widgets remain native/accessible and the cards are live.
+        # The keyed container is the full felt surface, including the board, hand,
+        # bidding/trick controls, and hand-size slider. Its width follows the mat slider.
         mat_key = f"visual_game_mat_{code}"
+        mat_width = max(50, min(100, int(board_scale_pct)))
         st.markdown(
             f"""
             <style>
             .st-key-{mat_key} {{
+                display:block !important;
+                flex:0 1 auto !important;
+                align-self:center !important;
+                width:{mat_width}% !important;
+                max-width:1400px !important;
+                min-width:0 !important;
+                margin-left:auto !important;
+                margin-right:auto !important;
+                box-sizing:border-box !important;
                 background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
                 border:6px solid #8b6c46; border-radius:28px;
                 padding:12px 16px 18px; box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004;
                 color:#fff;
+                --fb-mat-widget-bg:#ffffff;
+                --fb-mat-widget-fg:#172019;
+                --fb-mat-widget-border:#5f7568;
+                --fb-mat-widget-placeholder:#64736a;
+            }}
+            [data-theme="dark"] .st-key-{mat_key},
+            .stApp[data-theme="dark"] .st-key-{mat_key} {{
+                --fb-mat-widget-bg:#17251f;
+                --fb-mat-widget-fg:#f4faf6;
+                --fb-mat-widget-border:#9bb8a7;
+                --fb-mat-widget-placeholder:#a9c1b3;
             }}
             .st-key-{mat_key} [data-testid="stMarkdownContainer"] h3,
             .st-key-{mat_key} [data-testid="stMarkdownContainer"] p,
             .st-key-{mat_key} [data-testid="stWidgetLabel"] p,
             .st-key-{mat_key} [data-testid="stCaptionContainer"] {{ color:#fff !important; }}
             .st-key-{mat_key} .fb-hand-heading {{
-                color:#fff2bd; font-size:.68rem; font-weight:850; letter-spacing:.055em;
-                line-height:1.1; margin:4px 0 8px; text-transform:uppercase;
+                color:#fff2bd; font-size:.62rem; font-weight:850; letter-spacing:.055em;
+                line-height:1.1; margin:2px 0 6px; text-transform:uppercase;
             }}
             .st-key-{mat_key} [data-testid="stAlert"] {{
-                background:var(--secondary-background-color) !important;
-                color:var(--text-color) !important;
-                border:1px solid var(--text-color) !important;
+                background:var(--fb-mat-widget-bg) !important;
+                color:var(--fb-mat-widget-fg) !important;
+                border:1px solid var(--fb-mat-widget-border) !important;
                 border-radius:8px !important;
             }}
-            .st-key-{mat_key} [data-testid="stAlert"] * {{
-                color:var(--text-color) !important;
-                fill:var(--text-color) !important;
+            .st-key-{mat_key} [data-testid="stAlert"] p,
+            .st-key-{mat_key} [data-testid="stAlert"] span,
+            .st-key-{mat_key} [data-testid="stAlert"] div,
+            .st-key-{mat_key} [data-testid="stAlert"] svg {{
+                color:var(--fb-mat-widget-fg) !important;
+                fill:var(--fb-mat-widget-fg) !important;
             }}
             .st-key-{mat_key} [data-testid="stNumberInput"] input,
-            .st-key-{mat_key} [data-testid="stSelectbox"] input,
-            .st-key-{mat_key} [data-testid="stTextInput"] input {{
-                background:var(--secondary-background-color) !important;
-                color:var(--text-color) !important;
-                border-color:var(--text-color) !important;
+            .st-key-{mat_key} [data-testid="stTextInput"] input,
+            .st-key-{mat_key} [data-testid="stSelectbox"] [data-baseweb="select"] > div {{
+                background:var(--fb-mat-widget-bg) !important;
+                color:var(--fb-mat-widget-fg) !important;
+                -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
+                border-color:var(--fb-mat-widget-border) !important;
             }}
-            .st-key-{mat_key} [data-testid="stNumberInput"] input,
-            .st-key-{mat_key} [data-testid="stSelectbox"] div {{ color:#171717; }}
+            .st-key-{mat_key} [data-testid="stSelectbox"] [data-baseweb="select"] *,
+            .st-key-{mat_key} [data-testid="stNumberInput"] button {{
+                color:var(--fb-mat-widget-fg) !important;
+                fill:var(--fb-mat-widget-fg) !important;
+            }}
+            .st-key-{mat_key} [data-testid="stNumberInput"] input::placeholder,
+            .st-key-{mat_key} [data-testid="stTextInput"] input::placeholder {{
+                color:color-mix(in srgb, var(--fb-mat-widget-fg) 62%, transparent) !important;
+                -webkit-text-fill-color:color-mix(in srgb, var(--fb-mat-widget-fg) 62%, transparent) !important;
+            }}
             .st-key-{mat_key} [data-testid="stWidgetLabel"] {{ color:#fff !important; }}
-            .st-key-{mat_key} [data-testid="stButton"] button {{ color:#fff; }}
-            .st-key-{mat_key} div[class*="st-key-play_card"] button {{
+            .st-key-{mat_key} [data-testid="stButton"] button[kind="primary"] {{
+                background:#f4e7bd !important; color:#2b2415 !important;
+                -webkit-text-fill-color:#2b2415 !important; border:1px solid #c9b477 !important;
+            }}
+            .st-key-{mat_key} [data-testid="stButton"] button:not([kind="primary"]) {{
+                background:var(--fb-mat-widget-bg) !important;
+                color:var(--fb-mat-widget-fg) !important;
+                -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
+                border:1px solid var(--fb-mat-widget-border) !important;
+            }}
+            .st-key-{mat_key} div[class*="st-key-play_card"] [data-testid="stButton"] button {{
                 background:#fff !important; color:#171717 !important;
                 -webkit-text-fill-color:#171717 !important;
             }}
-            .st-key-{mat_key} [data-testid="stAlert"] {{ color:var(--text-color); }}
+            .st-key-{mat_key} div[class*="st-key-play_card"] [data-testid="stButton"] button:disabled {{
+                opacity:.34 !important; filter:grayscale(.65) !important;
+                background:#d8d8d8 !important; color:#777 !important;
+                -webkit-text-fill-color:#777 !important; border-color:#999 !important;
+            }}
+            .st-key-{mat_key} div[class*="st-key-confirm_play_card"] [data-testid="stButton"] button {{
+                background:#176b42 !important; color:#fff !important;
+                -webkit-text-fill-color:#fff !important;
+            }}
+            @media (max-width:640px) {{
+                .st-key-{mat_key} {{ border-width:4px; padding:8px 8px 12px; }}
+            }}
             </style>
             """,
             unsafe_allow_html=True,
@@ -1986,22 +2067,30 @@ def render_room(code: str, name: str):
                 viewer_hand_label="YOUR HAND",
                 integrated_mat=True,
             )
+            # This slider sits immediately below the visual board and directly controls
+            # the native card buttons rendered below it.
             hand_size_pct = st.slider(
-                "Your hand card size",
-                min_value=65,
+                "Hand card size",
+                min_value=70,
                 max_value=135,
                 value=100,
                 step=5,
-                key=f"visual_hand_size_{code}",
-                help="Adjusts card size relative to the game mat. Mobile cards stay within a comfortable size range.",
+                key=f"visual_hand_size_v2_{code}",
+                help="Adjusts the actual width and height of each card in your hand.",
             )
-            base_card_width = 56 if mobile_client else 74
-            hand_card_width = round(base_card_width * hand_size_pct / 100 * board_scale_pct / 100)
-            hand_card_width = max(48, min(100, hand_card_width))
+            base_card_width = 64 if mobile_client else 88
+            mat_card_factor = 0.78 + (0.22 * board_scale_pct / 100)
+            hand_card_width = round(base_card_width * mat_card_factor * hand_size_pct / 100)
+            hand_card_width = max(40, min(120, hand_card_width))
+            if mobile_client:
+                cards_per_row = 3 if mat_width <= 65 else 5
+            else:
+                cards_per_row = max(3, min(8, round(4 + (mat_width - 50) / 12.5)))
             render_hand_panel(
                 compact_hand=not st.session_state.get(f"show_card_faces_{code}", True),
                 embedded_in_board=True,
                 card_width_px=hand_card_width,
+                max_cards_per_row=cards_per_row,
             )
     elif view_mode == "Split screen: hand + game mat":
         if mobile_client:
