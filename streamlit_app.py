@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import math
 import os
+import re
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -27,6 +28,25 @@ from cardgame.online import (
     player_color_hex,
 )  # noqa: E402
 from cardgame.storage import CSVStore  # noqa: E402
+from cardgame.ui_layout import (  # noqa: E402
+    board_minimum_height_px,
+    board_minimum_width_px,
+    board_seat_width_percent,
+    card_fan_advance_px,
+    card_fan_overlap_px,
+    calculate_hand_card_width,
+    detect_compact_client,
+    normalize_board_height,
+    normalize_board_text_scale,
+    normalize_board_width,
+    normalize_hand_size,
+    played_card_position,
+    player_seat_position,
+    resolve_compact_layout,
+    scaled_font_px,
+    use_compact_player_seats,
+    visual_board_font_sizes,
+)
 
 st.set_page_config(page_title="Farmer's Bridge", layout="wide")
 st.title("Farmer's Bridge — Game Lobby")
@@ -50,6 +70,24 @@ def card_label(card: Card) -> str:
     return f"{rank}{SUIT_SYMBOLS.get(card.suit.value, card.suit.value)}"
 
 
+def rerun_live_room_fragment() -> None:
+    """Refresh only the active game fragment after a room-state mutation.
+
+    Keeping the outer page mounted avoids resetting the browser's scroll position
+    whenever a player bids, corrects a value, plays a card, or advances a round.
+    This helper must only be called from the live-room Streamlit fragment.
+    """
+    st.rerun(scope="fragment")
+
+
+def browser_user_agent() -> str:
+    """Return the connected browser's user-agent for automatic compact-layout choice."""
+    try:
+        return str(st.context.headers.get("User-Agent", ""))
+    except Exception:
+        return ""
+
+
 def render_hand_cards(
     cards: list[Card],
     compact: bool = False,
@@ -61,14 +99,19 @@ def render_hand_cards(
     card_width_px: int = 68,
     max_cards_per_row: int = 8,
 ) -> Card | tuple[Card | None, bool, bool] | None:
-    """Render card faces, keeping interactive cards at a playing-card aspect ratio."""
+    """Render cards as card faces or as a tappable, overlapping fan.
+
+    Interactive cards use native Streamlit buttons. The visible part of each card
+    remains clickable, and a focused/selected card rises above its neighbors so the
+    player can identify it before confirming the play.
+    """
     if not cards:
         st.caption("No cards remaining.")
         if clickable and confirm_key:
             return None, False, False
         return None
     allowed = set(allowed_cards or [])
-    card_width_px = max(40, min(120, int(card_width_px)))
+    card_width_px = max(40, min(150, int(card_width_px)))
     card_height_px = round(card_width_px * 1.46)
 
     if clickable:
@@ -123,60 +166,137 @@ def render_hand_cards(
                 background:#176b42 !important; color:#fff !important;
                 -webkit-text-fill-color:#fff !important; border:1px solid #b9e3c9 !important;
             }}
-            @media (max-width:640px) {{
-                div[class*="st-key-play_card"] button {{
-                    width:{min(card_width_px, 84)}px !important;
-                    min-width:{min(card_width_px, 84)}px !important;
-                    max-width:{min(card_width_px, 84)}px !important;
-                    height:{round(min(card_width_px, 84) * 1.46)}px !important;
-                    min-height:{round(min(card_width_px, 84) * 1.46)}px !important;
-                    max-height:{round(min(card_width_px, 84) * 1.46)}px !important;
-                    font-size:{max(13, round(min(card_width_px, 84) * 0.25))}px !important;
-                }}
-            }}
             </style>
             """,
             unsafe_allow_html=True,
         )
-        cards_per_row = max(3, min(int(max_cards_per_row), len(cards)))
         newly_selected = None
         card_was_clicked = False
         confirm_clicked = False
+        safe_prefix = re.sub(r"[^a-zA-Z0-9_-]+", "_", key_prefix)
+        fan_row_key = f"fb_hand_fan_{safe_prefix}"
+        overlap_px = card_fan_overlap_px(card_width_px)
+        advance_px = card_fan_advance_px(card_width_px)
+        confirm_width_px = 40
+        row_styles = [
+            f"""
+            .st-key-{fan_row_key} [data-testid="stVerticalBlock"] {{
+                display:flex !important; flex-flow:row wrap !important;
+                align-items:flex-end !important; align-content:flex-start !important;
+                justify-content:flex-start !important; column-gap:0 !important;
+                row-gap:12px !important; width:100% !important;
+                min-width:0 !important; overflow:visible !important;
+                padding:8px {overlap_px + 4}px 14px 3px !important;
+                box-sizing:border-box !important;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] {{
+                flex:0 0 {advance_px}px !important; flex-shrink:0 !important;
+                width:{advance_px}px !important; min-width:{advance_px}px !important;
+                max-width:{advance_px}px !important;
+                margin:0 !important; padding:0 !important;
+                position:relative !important; overflow:visible !important;
+                box-sizing:border-box !important;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] [data-testid="stButton"] {{
+                width:{card_width_px}px !important; min-width:{card_width_px}px !important;
+                max-width:{card_width_px}px !important; overflow:visible !important;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] button {{
+                box-sizing:border-box !important; width:{card_width_px}px !important;
+                min-width:{card_width_px}px !important; max-width:{card_width_px}px !important;
+                height:{card_height_px}px !important; min-height:{card_height_px}px !important;
+                max-height:{card_height_px}px !important; border:1px solid #9b9b9b !important;
+                border-radius:8px !important; background:#fff !important; color:#171717 !important;
+                -webkit-text-fill-color:#171717 !important; font-family:Arial,sans-serif !important;
+                font-size:{max(13, round(card_width_px * 0.24))}px !important;
+                font-weight:800 !important; line-height:1.05 !important; white-space:pre-line !important;
+                text-align:center !important; padding:4px 3px !important;
+                box-shadow:0 2px 5px #0003 !important; display:flex !important;
+                align-items:center !important; justify-content:center !important;
+                overflow:hidden !important; transition:transform .12s ease, box-shadow .12s ease;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"]:has(button:focus),
+            .st-key-{fan_row_key} [data-testid="stElementContainer"]:has(button:hover) {{
+                z-index:1000 !important;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] button:focus,
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] button:hover {{
+                transform:translateY(-10px) scale(1.035) !important;
+                box-shadow:0 7px 12px #0006 !important; outline:2px solid #f4d35e !important;
+                outline-offset:1px !important;
+            }}
+            .st-key-{fan_row_key} [data-testid="stElementContainer"] button:disabled {{
+                opacity:.34 !important; filter:grayscale(.65) !important;
+                background:#d8d8d8 !important; color:#777 !important;
+                -webkit-text-fill-color:#777 !important; border-color:#999 !important;
+                box-shadow:none !important; transform:none !important;
+            }}
+            """
+        ]
+        for card_index, card in enumerate(cards):
+            row_styles.append(
+                f'.st-key-{fan_row_key} [data-testid="stElementContainer"]:nth-child({card_index + 1}) '
+                f"{{z-index:{card_index + 1};}}"
+            )
+            if card == selected_card:
+                # The selected card remains visually above its neighbors after the
+                # fragment reruns and the browser no longer considers its button focused.
+                row_styles.append(
+                    f'.st-key-{fan_row_key} [data-testid="stElementContainer"]:nth-child({card_index + 1}) '
+                    "{z-index:1000 !important;}"
+                    f'.st-key-{fan_row_key} [data-testid="stElementContainer"]:nth-child({card_index + 1}) button '
+                    "{transform:translateY(-9px) scale(1.035) !important;"
+                    "outline:2px solid #f4d35e !important;outline-offset:1px !important;}"
+                )
+        if confirm_key:
+            row_styles.append(
+                f"""
+                .st-key-{fan_row_key} [data-testid="stElementContainer"]:last-child {{
+                    flex:0 0 {confirm_width_px}px !important;
+                    width:{confirm_width_px}px !important; min-width:{confirm_width_px}px !important;
+                    max-width:{confirm_width_px}px !important; margin:0 0 0 6px !important;
+                    z-index:1001 !important;
+                }}
+                .st-key-{fan_row_key} [data-testid="stElementContainer"]:last-child button {{
+                    width:{confirm_width_px}px !important; min-width:{confirm_width_px}px !important;
+                    max-width:{confirm_width_px}px !important; height:46px !important;
+                    min-height:46px !important; max-height:46px !important; padding:0 !important;
+                    font-size:1.35rem !important; font-weight:900 !important;
+                    background:#176b42 !important; color:#fff !important;
+                    -webkit-text-fill-color:#fff !important; border:1px solid #b9e3c9 !important;
+                }}
+                """
+            )
+        st.markdown("<style>" + "".join(row_styles) + "</style>", unsafe_allow_html=True)
 
-        for row_start in range(0, len(cards), cards_per_row):
-            row_cards = cards[row_start : row_start + cards_per_row]
-            has_confirm = bool(confirm_key) and row_start + cards_per_row >= len(cards)
-            ratios = [1.0] * len(row_cards) + ([0.48] if has_confirm else [])
-            columns = st.columns(ratios, gap="small")
-            for index, card in enumerate(row_cards):
+        # Each button retains a full card face, while its flex slot advances by the
+        # visible portion of the fan. Native buttons preserve keyboard/touch selection;
+        # disabled cards remain visible and unavailable cards cannot be submitted.
+        with st.container(key=fan_row_key):
+            for index, card in enumerate(cards):
                 rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
                 suit = SUIT_SYMBOLS[card.suit.value]
-                # Interactive cards always retain a two-line card-face layout, even
-                # when the surrounding hand is otherwise using compact notation.
                 label = f"{rank}\n{suit}"
                 if card == selected_card:
                     label = f"✓\n{rank}\n{suit}"
-                with columns[index]:
-                    if st.button(
-                        label,
-                        key=f"{key_prefix}_{row_start + index}_{card.suit.value}_{card.rank}",
-                        disabled=card not in allowed,
-                        use_container_width=False,
-                    ):
-                        card_was_clicked = True
-                        newly_selected = None if card == selected_card else card
-            if has_confirm:
+                if st.button(
+                    label,
+                    key=f"{key_prefix}_{index}_{card.suit.value}_{card.rank}",
+                    disabled=card not in allowed,
+                    use_container_width=False,
+                ):
+                    card_was_clicked = True
+                    newly_selected = None if card == selected_card else card
+            if confirm_key:
                 effective_selection = newly_selected if card_was_clicked else selected_card
-                with columns[-1]:
-                    st.markdown("<div style='height:5px'></div>", unsafe_allow_html=True)
-                    confirm_clicked = st.button(
-                        "✓",
-                        key=confirm_key,
-                        type="primary",
-                        disabled=effective_selection is None,
-                        use_container_width=False,
-                        help="Play the selected card",
-                    )
+                confirm_clicked = st.button(
+                    "✓",
+                    key=confirm_key,
+                    type="primary",
+                    disabled=effective_selection is None,
+                    use_container_width=False,
+                    help="Play the selected card",
+                )
         return newly_selected, card_was_clicked, confirm_clicked
 
     if compact:
@@ -276,40 +396,47 @@ def render_visual_board(
     viewer_index: int,
     active_index: int | None,
     current_winner: int | None,
-    board_scale_pct: int = 100,
-    aspect_ratio: float = 1.25,
-    viewer_hand_label: str = "YOUR HAND",
+    board_width_px: int = 1400,
+    board_height_px: int = 560,
     integrated_mat: bool = False,
     text_scale_pct: int = 100,
+    compact_layout: bool = False,
 ) -> None:
-    """Render a customizable felt mat with public information and the viewer's hand."""
+    """Render a responsive felt board using only public cards and room information.
+
+    Width and height are independent pixel controls. The board shrinks to fit a
+    narrower panel, while text scale is applied
+    to every label inside the board, not only the player name and center panel.
+    """
     player_count = len(players)
     if not player_count:
         return
+
     hands = state.get("hands", {})
     plays = state.get("trick_plays", [])
     play_by_player = {int(play["player_index"]): play for play in plays}
     play_order = {int(play["player_index"]): order for order, play in enumerate(plays, 1)}
     leader_index = int(state.get("leader_index", 0))
-    board_font_factor = max(0.78, min(1.0, float(board_scale_pct) / 100))
-    text_factor = max(0.70, min(1.35, float(text_scale_pct) / 100))
-    base_seat_font = 0.72 if player_count > 8 else 0.86
-    seat_font = f"{base_seat_font * board_font_factor * text_factor:.2f}rem"
-    center_font = f"{0.76 * board_font_factor * text_factor:.2f}rem"
-    seat_markup = []
-    played_markup = []
+    compact_seats = use_compact_player_seats(player_count, compact_layout)
+    minimum_board_width = board_minimum_width_px(player_count, compact_seats=compact_seats)
+    maximum_width = max(normalize_board_width(board_width_px), minimum_board_width)
+    selected_height = normalize_board_height(board_height_px)
+    seat_width_pct = board_seat_width_percent(player_count)
+    minimum_board_height = board_minimum_height_px(
+        player_count, text_scale_pct, compact_seats=compact_seats
+    )
+    # Use explicit pixel sizes so the text slider works in mobile browsers that do
+    # not consistently support multiplication inside CSS calc() expressions.
+    font_px = visual_board_font_sizes(text_scale_pct)
+    seat_markup: list[str] = []
+    played_markup: list[str] = []
 
     for offset in range(player_count):
         index = (viewer_index + offset) % player_count
-        angle = math.pi / 2 + (offset * 2 * math.pi / player_count)
-        radians = angle
-        seat_x = 50 + 36 * math.cos(radians)
-        seat_y = 50 + 36 * math.sin(radians)
-        card_x = 50 + 26 * math.cos(radians)
-        card_y = 50 + 26 * math.sin(radians)
-        if index == viewer_index:
-            seat_y = 78
-            card_y = 61
+        seat_x, seat_y = player_seat_position(
+            player_count, offset, viewer_seat=(index == viewer_index)
+        )
+        card_x, card_y = played_card_position(player_count, offset)
         player = players[index]
         player_record = state["players"][index]
         color = player_color_hex(player_record.get("color"))
@@ -317,18 +444,26 @@ def render_visual_board(
         tricks = state.get("tricks", {}).get(player, 0)
         score = state.get("scores", {}).get(player, 0)
         card_count = len(hands.get(str(index), []))
+
+        # Never render an opponent's hand face. The current viewer's actual cards are
+        # rendered later as native buttons inside the same felt container.
         if index == viewer_index:
-            # The live Streamlit card buttons and phase controls are rendered in the
-            # shared felt container immediately after the seat layout.
             card_area_markup = (
-                f'<div class="fb-board-own-label">{html.escape(viewer_hand_label)}</div>'
+                f'<div class="fb-board-card-count fb-board-own-card-count">Hand · ×{card_count}</div>'
+                if compact_seats
+                else ""
             )
         else:
-            backs = "".join('<span class="fb-board-card-back"></span>' for _ in range(card_count))
+            # A few overlapping backs are sufficient visually; the exact count remains
+            # visible, avoiding dozens of tiny elements for large player groups.
+            backs = "".join(
+                '<span class="fb-board-card-back"></span>' for _ in range(min(card_count, 3))
+            )
             card_area_markup = (
                 f'<div class="fb-board-backs" aria-label="{card_count} cards remaining">'
                 f'{backs}<span class="fb-board-card-count">×{card_count}</span></div>'
             )
+
         markers = []
         if index == leader_index:
             markers.append("LEAD")
@@ -339,9 +474,11 @@ def render_visual_board(
         marker_html = "".join(
             f'<span class="fb-board-marker">{marker}</span>' for marker in markers
         )
+
         play = play_by_player.get(index)
         own_play_markup = ""
-        if play and index == viewer_index:
+        compact_play_markup = ""
+        if play:
             played_card = Card(Suit(play["suit"]), int(play["rank"]))
             played_ink = (
                 "#c62828" if played_card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"
@@ -349,26 +486,43 @@ def render_visual_board(
             played_rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(
                 played_card.rank, str(played_card.rank)
             )
-            own_play_markup = (
-                '<div class="fb-board-own-played">Played this trick: '
-                f'<span style="color:{played_ink}">{played_rank}'
-                f"{SUIT_SYMBOLS[played_card.suit.value]}</span>"
-                f"<small>play {play_order[index]}</small></div>"
-            )
+            if compact_seats:
+                compact_play_markup = (
+                    '<div class="fb-board-seat-play">'
+                    f'<span class="fb-board-seat-play-order">#{play_order[index]}</span>'
+                    f'<span style="color:{played_ink}">{played_rank}'
+                    f"{SUIT_SYMBOLS[played_card.suit.value]}</span></div>"
+                )
+            elif index == viewer_index:
+                own_play_markup = (
+                    '<div class="fb-board-own-played">Played this trick: '
+                    f'<span style="color:{played_ink}">{played_rank}'
+                    f"{SUIT_SYMBOLS[played_card.suit.value]}</span>"
+                    f"<small>play {play_order[index]}</small></div>"
+                )
 
-        seat_class = (
-            "fb-board-seat fb-board-viewer-seat" if index == viewer_index else "fb-board-seat"
-        )
+        if compact_seats:
+            seat_class = "fb-board-seat fb-board-seat-compact"
+            seat_style = f"border-color:{color};"
+        else:
+            seat_class = (
+                "fb-board-seat fb-board-viewer-seat" if index == viewer_index else "fb-board-seat"
+            )
+            seat_style = (
+                f"left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color};"
+                f"--fb-seat-width:{seat_width_pct:.2f}%;"
+            )
         seat_markup.append(
-            f'<div class="{seat_class}" style="left:{seat_x:.2f}%;top:{seat_y:.2f}%;border-color:{color}">'
+            f'<div class="{seat_class}" style="{seat_style}">'
             f'<div class="fb-board-player">{html.escape(player)}'
             f'<span class="fb-board-score">Score {html.escape(str(score))}</span></div>'
             f'<div class="fb-board-stats">Bid <b>{html.escape(str(bid))}</b> · Tricks '
             f"<b>{html.escape(str(tricks))}</b></div>"
-            f"{own_play_markup}{card_area_markup}"
+            f"{own_play_markup}{compact_play_markup}{card_area_markup}"
             f'<div class="fb-board-markers">{marker_html}</div></div>'
         )
-        if play and index != viewer_index:
+
+        if play and index != viewer_index and not compact_seats:
             card = Card(Suit(play["suit"]), int(play["rank"]))
             ink = "#c62828" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"
             rank = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(card.rank, str(card.rank))
@@ -379,10 +533,20 @@ def render_visual_board(
                 f'<span class="fb-board-played-suit">{SUIT_SYMBOLS[card.suit.value]}</span></div>'
             )
 
+    if compact_seats:
+        # The grid preserves the same player data as the radial seats while giving
+        # crowded tables a predictable footprint on phones and smaller tablets.
+        seat_markup = [
+            '<div class="fb-board-seats-compact" tabindex="0" role="group" '
+            'aria-label="Player seats in clockwise play order; scroll to see all players">',
+            *seat_markup,
+            "</div>",
+            '<div class="fb-board-roster-hint">Players in play order · scroll this area to see everyone</div>',
+        ]
+
     trump_suit, trump_rank = state["trump_card"]
     trump = Card(Suit(trump_suit), int(trump_rank))
-    trump_red = trump.suit in (Suit.HEARTS, Suit.DIAMONDS)
-    trump_ink = "#c62828" if trump_red else "#171717"
+    trump_ink = "#c62828" if trump.suit in (Suit.HEARTS, Suit.DIAMONDS) else "#171717"
     trump_label = {11: "J", 12: "Q", 13: "K", 14: "A"}.get(trump.rank, str(trump.rank))
     if state["status"] == "bidding":
         center_turn = (
@@ -399,108 +563,186 @@ def render_visual_board(
         if current_winner is not None
         else ""
     )
-    board_shell_scale = 100 if integrated_mat else max(50, min(100, int(board_scale_pct)))
-    board_aspect = max(0.9, min(2.0, float(aspect_ratio)))
-    min_board_width = (
-        max(0, min(1600, round(player_count * 88 * text_factor))) if player_count > 8 else 0
+    board_css = f"""
+    <style>
+    .fb-board-scroll {{ display:block; width:100%; max-width:100%; min-width:0;
+        overflow-x:auto; overflow-y:visible; overscroll-behavior-x:contain; padding:2px 0 8px; }}
+    .fb-board-size-shell {{ display:block; width:100%; min-width:{minimum_board_width}px;
+        max-width:{maximum_width}px; margin:8px auto 12px; box-sizing:border-box; }}
+    .fb-board {{ position:relative; display:block; width:100%; max-width:none;
+        height:{max(selected_height, minimum_board_height)}px;
+        min-height:{minimum_board_height}px; aspect-ratio:auto; box-sizing:border-box;
+        overflow:visible; border-radius:28px; border:6px solid #8b6c46;
+        background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
+        box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff;
+        --fb-seat-width:22%; }}
+    .fb-board-compact {{ display:flex; flex-direction:column; justify-content:space-between;
+        gap:8px; padding:12px; overflow:hidden; }}
+    .fb-board-seats-compact {{ display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
+        gap:8px; align-content:start; max-height:54%; min-height:110px;
+        overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain;
+        padding:2px 5px 5px 2px; box-sizing:border-box; scrollbar-width:thin; }}
+    .fb-board-seat-compact {{ position:relative; inset:auto; transform:none; width:100%;
+        min-width:0; min-height:104px; padding:7px 8px; box-sizing:border-box;
+        border:2px solid; border-radius:9px; background:#092c21f2; text-align:center;
+        box-shadow:0 2px 6px #0006; line-height:1.16; overflow-wrap:anywhere; }}
+    .fb-board-seat-compact .fb-board-player {{ display:flex; flex-wrap:wrap;
+        justify-content:center; align-items:baseline; gap:2px 5px; }}
+    .fb-board-seat-compact .fb-board-stats {{ margin-top:2px; }}
+    .fb-board-seat-compact .fb-board-backs {{ min-height:15px; margin:2px auto 0; }}
+    .fb-board-seat-compact .fb-board-card-back {{ width:10px; height:15px;
+        flex-basis:10px; margin-left:-5px; }}
+    .fb-board-seat-compact .fb-board-card-back:first-child {{ margin-left:0; }}
+    .fb-board-seat-compact .fb-board-card-count {{ font-size:{font_px["card_count"]}px; }}
+    .fb-board-seat-play {{ display:inline-flex; align-items:center; justify-content:center;
+        gap:4px; margin:3px auto 0; padding:2px 6px; border:1px solid #b8c5cb;
+        border-radius:5px; background:#fff; font-weight:850; font-size:{font_px["played_rank"]}px; }}
+    .fb-board-seat-play-order {{ color:#242424; border-radius:50%; background:#f4d35e;
+        min-width:17px; min-height:17px; display:inline-flex; align-items:center;
+        justify-content:center; font-size:{font_px["order"]}px; }}
+    .fb-board-roster-hint {{ flex:0 0 auto; margin:-3px 0 0; text-align:center;
+        color:#f2f6f3; font-size:{font_px["marker"]}px; opacity:.9; }}
+    .fb-board-own-card-count {{ margin:3px 0 0; text-align:center; }}
+    .fb-board-integrated {{ border:0 !important; border-radius:0 !important;
+        background:transparent !important; box-shadow:none !important; }}
+    .fb-board-integrated-shell {{ margin-top:0 !important; margin-bottom:4px !important; }}
+    .fb-board:before {{ content:""; position:absolute; left:15%; top:15%; width:70%; height:70%;
+        border:1px solid #ffffff35; border-radius:50%; pointer-events:none; }}
+    .fb-board-seat {{ position:absolute; z-index:3; transform:translate(-50%,-50%);
+        width:clamp(72px, var(--fb-seat-width), 160px); min-width:0; box-sizing:border-box;
+        text-align:center; background:#092c21f2; border:2px solid; border-radius:11px;
+        padding:5px 6px; box-shadow:0 2px 7px #0007; line-height:1.18;
+        font-size:{font_px["seat"]}px; overflow-wrap:anywhere; }}
+    .fb-board-player {{ display:flex; flex-wrap:wrap; justify-content:center; gap:2px 6px;
+        font-size:{font_px["player"]}px; font-weight:800; overflow-wrap:anywhere; color:#fff; }}
+    .fb-board-score {{ font-weight:650; font-size:{font_px["score"]}px; color:#dcefe5; }}
+    .fb-board-stats {{ margin-top:3px; color:#f2f6f3; white-space:normal;
+        font-size:{font_px["stats"]}px; }}
+    .fb-board-backs {{ display:flex; justify-content:center; align-items:center; margin:5px auto 2px;
+        min-height:24px; }}
+    .fb-board-card-back {{ display:inline-block; width:15px; height:22px; flex:0 0 15px;
+        margin-left:-7px; border:1px solid #e8eef6; border-radius:3px;
+        background:repeating-linear-gradient(45deg,#164d7d 0 3px,#f1f4fa 3px 4px); }}
+    .fb-board-card-back:first-child {{ margin-left:0; }}
+    .fb-board-viewer-seat {{ width:min(84%, 600px); padding:5px 7px; }}
+    .fb-board-own-played {{ display:flex; justify-content:center; align-items:center;
+        gap:5px; margin:4px auto; color:#fff2bd; font-size:{font_px["own_played"]}px; font-weight:750; }}
+    .fb-board-own-played span {{ background:#fff; border:1px solid #bbb; border-radius:4px;
+        padding:2px 5px; font-weight:900; }}
+    .fb-board-own-played small {{ color:#fff; font-size:{font_px["own_played_small"]}px; }}
+    .fb-board-card-count {{ margin-left:5px; font-size:{font_px["card_count"]}px;
+        font-weight:750; color:#fff; }}
+    .fb-board-markers {{ display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }}
+    .fb-board-marker {{ background:#f4e7bd; color:#382b13; border-radius:4px;
+        padding:2px 4px; font-size:{font_px["marker"]}px; font-weight:900; }}
+    .fb-board-played {{ position:absolute; z-index:4; transform:translate(-50%,-50%);
+        display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;
+        width:40px; height:54px; padding:3px 4px; border-radius:7px; border:1px solid #aaa;
+        background:#fff; box-shadow:0 2px 7px #0008; font-family:Arial,sans-serif; }}
+    .fb-board-order {{ position:absolute; right:-7px; top:-8px; border-radius:50%; width:17px; height:17px;
+        line-height:17px; text-align:center; background:#f4d35e; color:#222;
+        font-size:{font_px["order"]}px; font-weight:900; }}
+    .fb-board-played-rank {{ font-size:{font_px["played_rank"]}px; font-weight:900; }}
+    .fb-board-played-suit {{ font-size:{font_px["played_suit"]}px; text-align:center; line-height:1; }}
+    .fb-board-center {{ position:absolute; z-index:2; left:50%; top:54%; transform:translate(-50%,-50%);
+        width:clamp(90px, 18%, 132px); min-height:110px; box-sizing:border-box; padding:6px 5px;
+        display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+        border-radius:13px; border:1px solid #ffffff70; background:#092c21f4;
+        color:#fff; text-align:center; font-size:{font_px["center"]}px;
+        box-shadow:0 2px 7px #0006; }}
+    .fb-board-compact .fb-board-center {{ position:relative; left:auto; top:auto;
+        transform:none; width:min(100%,170px); min-height:0; margin:auto;
+        flex:0 0 auto; padding:8px; }}
+    .fb-board-trump-card {{ width:42px; height:60px; background:#fff; color:{trump_ink};
+        border:1px solid #aaa; border-radius:6px; padding:4px; box-sizing:border-box;
+        display:flex; flex-direction:column; justify-content:space-between; font-family:Arial,sans-serif; }}
+    .fb-board-trump-rank {{ font-size:{font_px["trump_rank"]}px; font-weight:900; text-align:left; }}
+    .fb-board-trump-suit {{ font-size:{font_px["trump_suit"]}px; line-height:1; text-align:center; }}
+    .fb-board-winner {{ font-size:{font_px["winner"]}px; color:#ffe99a; font-weight:700; }}
+    @media (max-width:520px) {{
+        .fb-board {{ border-width:4px; border-radius:18px; }}
+        .fb-board-seat {{ width:clamp(72px, var(--fb-seat-width), 120px); padding:4px 3px; }}
+        .fb-board-viewer-seat {{ width:min(82%, 520px); padding:4px; }}
+        .fb-board-center {{ width:clamp(82px, 22%, 104px); min-height:100px; }}
+        .fb-board-played {{ width:36px; height:50px; padding:3px 4px; }}
+        .fb-board-card-back {{ width:12px; flex-basis:12px; margin-left:-6px; }}
+        .fb-board-trump-card {{ width:36px; height:52px; }}
+        .fb-board-compact {{ padding:8px; gap:6px; }}
+        .fb-board-seats-compact {{ grid-template-columns:repeat(2,minmax(0,1fr));
+            max-height:54%; min-height:120px; gap:6px; padding:2px; }}
+        .fb-board-seat-compact {{ padding:5px 4px; border-radius:7px; }}
+    }}
+    </style>
+    """
+    board_classes = "fb-board" + (" fb-board-compact" if compact_seats else "")
+    if integrated_mat:
+        board_classes += " fb-board-integrated"
+    shell_classes = (
+        "fb-board-size-shell fb-board-integrated-shell" if integrated_mat else "fb-board-size-shell"
     )
-    st.markdown(
-        """
-        <style>
-        .fb-board-scroll { display:block; width:100%; max-width:100%; min-width:0;
-            overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding:2px 0 8px; }
-        .fb-board-size-shell { display:block; width:BOARD_SCALE%; min-width:BOARD_MIN_WIDTHpx;
-            max-width:1400px; margin:8px auto 12px; box-sizing:border-box; }
-        .fb-board { position:relative; display:block; width:100%; max-width:none;
-            height:auto; min-height:150px; aspect-ratio:BOARD_ASPECT / 1; box-sizing:border-box;
-            overflow:hidden; border-radius:28px; border:6px solid #8b6c46;
-            background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
-            box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004; color:#fff; }
-        .fb-board-integrated { border:0 !important; border-radius:0 !important;
-            background:transparent !important; box-shadow:none !important; }
-        .fb-board-integrated-shell { margin-top:0 !important; margin-bottom:4px !important; }
-        .fb-board:before { content:""; position:absolute; left:15%; top:15%; width:70%; height:70%;
-            border:1px solid #ffffff35; border-radius:50%; pointer-events:none; }
-        .fb-board-seat { position:absolute; z-index:3; transform:translate(-50%,-50%);
-            width:clamp(94px, 25%, 150px); box-sizing:border-box; text-align:center;
-            background:#092c21e8; border:2px solid; border-radius:11px; padding:5px 6px;
-            box-shadow:0 2px 7px #0007; font-size:var(--fb-seat-font); line-height:1.2; }
-        .fb-board-player { display:flex; flex-wrap:wrap; justify-content:center; gap:2px 6px;
-            font-weight:800; overflow-wrap:anywhere; color:#fff; }
-        .fb-board-score { font-weight:650; font-size:.92em; color:#dcefe5; }
-        .fb-board-stats { margin-top:3px; color:#f2f6f3; white-space:nowrap; }
-        .fb-board-backs { display:flex; justify-content:center; align-items:center; margin:5px auto 2px;
-            min-height:24px; }
-        .fb-board-card-back { display:inline-block; width:15px; height:22px; flex:0 0 15px;
-            margin-left:-7px; border:1px solid #e8eef6; border-radius:3px;
-            background:repeating-linear-gradient(45deg,#164d7d 0 3px,#f1f4fa 3px 4px); }
-        .fb-board-card-back:first-child { margin-left:0; }
-        .fb-board-viewer-seat { width:min(94%, 620px); padding:5px 7px; }
-        .fb-board-own-label { color:#fff2bd; font-size:.52rem; font-weight:850;
-            letter-spacing:.04em; margin-top:3px; }
-        .fb-board-own-played { display:flex; justify-content:center; align-items:center;
-            gap:5px; margin:4px auto; color:#fff2bd; font-size:.62rem; font-weight:750; }
-        .fb-board-own-played span { background:#fff; border:1px solid #bbb; border-radius:4px;
-            padding:2px 5px; font-weight:900; }
-        .fb-board-own-played small { color:#fff; font-size:.56rem; }
-        .fb-board-card-count { margin-left:5px; font-size:.72rem; font-weight:750; color:#fff; }
-        .fb-board-markers { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; margin-top:3px; }
-        .fb-board-marker { background:#f4e7bd; color:#382b13; border-radius:4px;
-            padding:2px 4px; font-size:.59rem; font-weight:900; }
-        .fb-board-played { position:absolute; z-index:4; transform:translate(-50%,-50%);
-            display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;
-            width:48px; height:66px; padding:4px 5px; border-radius:7px; border:1px solid #aaa;
-            background:#fff; box-shadow:0 2px 7px #0008; font-family:Arial,sans-serif; }
-        .fb-board-order { position:absolute; right:-7px; top:-8px; border-radius:50%; width:17px; height:17px;
-            line-height:17px; text-align:center; background:#f4d35e; color:#222; font-size:11px; font-weight:900; }
-        .fb-board-played-rank { font-size:15px; font-weight:900; }
-        .fb-board-played-suit { font-size:29px; text-align:center; line-height:1; }
-        .fb-board-center { position:absolute; z-index:2; left:50%; top:50%; transform:translate(-50%,-50%);
-            width:116px; min-height:126px; box-sizing:border-box; padding:7px 6px;
-            display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
-            border-radius:13px; border:1px solid #ffffff70; background:#092c21eb;
-            color:#fff; text-align:center; font-size:var(--fb-center-font); box-shadow:0 2px 7px #0006; }
-        .fb-board-trump-card { width:48px; height:68px; background:#fff; color:TRUMP_INK;
-            border:1px solid #aaa; border-radius:6px; padding:4px; box-sizing:border-box;
-            display:flex; flex-direction:column; justify-content:space-between; font-family:Arial,sans-serif; }
-        .fb-board-trump-rank { font-size:15px; font-weight:900; text-align:left; }
-        .fb-board-trump-suit { font-size:29px; line-height:1; text-align:center; }
-        .fb-board-winner { font-size:.66rem; color:#ffe99a; font-weight:700; }
-        @media (max-width:520px) {
-            .fb-board { border-width:4px; border-radius:18px; min-height:150px; }
-            .fb-board-seat { width:clamp(88px, 27%, 120px); padding:4px 3px; }
-            .fb-board-viewer-seat { width:94%; padding:4px; }
-            .fb-board-center { width:94px; min-height:112px; }
-            .fb-board-played { width:42px; height:58px; padding:3px 4px; }
-            .fb-board-played-rank { font-size:13px; }
-            .fb-board-played-suit { font-size:25px; }
-            .fb-board-trump-card { width:40px; height:58px; }
-            .fb-board-trump-rank { font-size:13px; }
-            .fb-board-trump-suit { font-size:25px; }
-            .fb-board-card-back { width:12px; flex-basis:12px; margin-left:-6px; }
-        }
-        </style>
-        """.replace("TRUMP_INK", trump_ink)
-        .replace("BOARD_SCALE", str(board_shell_scale))
-        .replace("BOARD_ASPECT", f"{board_aspect:.2f}")
-        .replace("BOARD_MIN_WIDTH", str(min_board_width))
+    board_markup = (
+        board_css
         + '<div class="fb-board-scroll">'
-        + f'<div class="fb-board-size-shell{" fb-board-integrated-shell" if integrated_mat else ""}">'
-        + f'<div class="fb-board{" fb-board-integrated" if integrated_mat else ""}" style="--fb-seat-font:{seat_font};--fb-center-font:{center_font}">'
+        + f'<div class="{shell_classes}">'
+        # Height is applied by the board CSS above; do not attach an obsolete vh
+        # variable here. The previous stale reference raised NameError during rendering.
+        + f'<div class="{board_classes}">'
         + "".join(seat_markup)
         + "".join(played_markup)
         + '<div class="fb-board-center"><b>TRUMP</b>'
-        + f'<div class="fb-board-trump-card" style="color:{trump_ink}">'
-        + f'<span class="fb-board-trump-rank">{trump_label}</span>'
+        + f'<div class="fb-board-trump-card"><span class="fb-board-trump-rank">{trump_label}</span>'
         + f'<span class="fb-board-trump-suit">{SUIT_SYMBOLS[trump.suit.value]}</span></div>'
-        + f"<div>{center_turn}</div>{winner_note}</div></div></div></div>",
-        unsafe_allow_html=True,
+        + f"<div>{center_turn}</div>{winner_note}</div></div></div></div>"
     )
+    st.markdown(board_markup, unsafe_allow_html=True)
     if not integrated_mat:
         st.caption(
             "Your private hand is shown in the hand panel. Opponents' hands remain private "
             "and appear only as card backs and counts."
         )
+
+
+def render_game_status(
+    message: str,
+    level: str = "info",
+    *,
+    embedded_in_board: bool = False,
+    text_scale_pct: int = 100,
+) -> None:
+    """Render an accessible status notice with reliable contrast inside the felt mat.
+
+    Streamlit alert colors can inherit dark text over a dark default alert background on
+    mobile browsers. Mat notices use an explicit theme palette; ordinary split-screen
+    notices continue to use Streamlit's native alert components.
+    """
+    if not embedded_in_board:
+        alert_renderer = getattr(st, level, st.info)
+        alert_renderer(message)
+        return
+
+    # Use Streamlit's resolved theme variables instead of guessing from the Python
+    # theme setting. These CSS variables follow the actual browser theme in light/dark mode.
+    accent_by_level = {
+        "info": "#4b86d1",
+        "warning": "#c18a25",
+        "success": "#3d9b61",
+        "error": "#c54b55",
+    }
+    accent = accent_by_level.get(level, accent_by_level["info"])
+    background = "var(--secondary-background-color)"
+    foreground = "var(--text-color)"
+    border = "var(--text-color)"
+    st.markdown(
+        f'<div class="fb-game-status" role="status" '
+        f'style="background:{background};color:{foreground};border:1px solid {border};'
+        f"-webkit-text-fill-color:{foreground};border-left:5px solid {accent};"
+        f"padding:10px 12px;border-radius:9px;margin:6px 0;"
+        f"font-size:{scaled_font_px(16.5, text_scale_pct)}px;"
+        f'line-height:1.35;font-weight:550;">'
+        f"{html.escape(message)}</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def render_hand_and_actions(
@@ -518,10 +760,15 @@ def render_hand_and_actions(
     card_width_px: int = 68,
     max_cards_per_row: int = 8,
     embedded_in_board: bool = False,
+    text_scale_pct: int = 100,
+    panel_key: str | None = None,
 ) -> None:
     """Render the playable private hand and phase controls in one grouped panel."""
     game_number = int(state.get("game_number", 1))
-    panel = st.container(border=True) if bordered else nullcontext()
+    if panel_key:
+        panel = st.container(key=panel_key, border=bordered)
+    else:
+        panel = st.container(border=True) if bordered else nullcontext()
     with panel:
         if embedded_in_board:
             st.markdown(
@@ -584,9 +831,14 @@ def render_hand_and_actions(
                                 code, name, selected_card.suit.value, selected_card.rank
                             )
                             st.session_state.pop(selected_key, None)
-                            st.rerun()
+                            rerun_live_room_fragment()
                         except ValueError as exc:
-                            st.error(str(exc))
+                            render_game_status(
+                                str(exc),
+                                "error",
+                                embedded_in_board=embedded_in_board,
+                                text_scale_pct=text_scale_pct,
+                            )
             else:
                 st.session_state.pop(
                     f"selected_play_card_{code}_{game_number}_{player_index}", None
@@ -607,9 +859,18 @@ def render_hand_and_actions(
                     )
                     forbidden_bid = round_no - bids_from_others
                     if 0 <= forbidden_bid <= round_no:
-                        st.warning(f"Dealer restriction: you cannot bid {forbidden_bid}.")
+                        render_game_status(
+                            f"Dealer restriction: you cannot bid {forbidden_bid}.",
+                            "warning",
+                            embedded_in_board=embedded_in_board,
+                            text_scale_pct=text_scale_pct,
+                        )
                     else:
-                        st.info(f"Dealer: you may bid any number from 0 to {round_no}.")
+                        render_game_status(
+                            f"Dealer: you may bid any number from 0 to {round_no}.",
+                            embedded_in_board=embedded_in_board,
+                            text_scale_pct=text_scale_pct,
+                        )
                 bid = st.number_input(
                     "Your bid",
                     min_value=0,
@@ -622,13 +883,26 @@ def render_hand_and_actions(
                 ):
                     try:
                         store.submit_bid(code, name, int(bid))
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
-                        st.error(str(exc))
+                        render_game_status(
+                            str(exc),
+                            "error",
+                            embedded_in_board=embedded_in_board,
+                            text_scale_pct=text_scale_pct,
+                        )
             else:
-                st.info(f"Waiting for {current_bidder} to bid.")
+                render_game_status(
+                    f"Waiting for {current_bidder} to bid.",
+                    embedded_in_board=embedded_in_board,
+                    text_scale_pct=text_scale_pct,
+                )
         elif state["status"] == "bids_review":
-            st.info("Bids are locked for review. Only the host can authorize corrections.")
+            render_game_status(
+                "Bids are locked for review. Only the host can authorize corrections.",
+                embedded_in_board=embedded_in_board,
+                text_scale_pct=text_scale_pct,
+            )
             if is_host:
                 st.write("**Review all bids before card play begins.**")
                 correction_player = st.selectbox(
@@ -651,9 +925,14 @@ def render_hand_and_actions(
                     ):
                         try:
                             store.correct_bid(code, name, correction_player, int(revised_bid))
-                            st.rerun()
+                            rerun_live_room_fragment()
                         except ValueError as exc:
-                            st.error(str(exc))
+                            render_game_status(
+                                str(exc),
+                                "error",
+                                embedded_in_board=embedded_in_board,
+                                text_scale_pct=text_scale_pct,
+                            )
                 if st.button(
                     "All bids good — start playing",
                     type="primary",
@@ -661,18 +940,35 @@ def render_hand_and_actions(
                 ):
                     try:
                         store.confirm_bids(code, name)
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
-                        st.error(str(exc))
+                        render_game_status(
+                            str(exc),
+                            "error",
+                            embedded_in_board=embedded_in_board,
+                            text_scale_pct=text_scale_pct,
+                        )
             else:
-                st.info("Waiting for the host to confirm the bids or request a correction.")
+                render_game_status(
+                    "Waiting for the host to confirm the bids or request a correction.",
+                    embedded_in_board=embedded_in_board,
+                    text_scale_pct=text_scale_pct,
+                )
         elif state["status"] == "playing":
             if state["current_turn"] != player_index:
-                st.info(f"Waiting for {players[state['current_turn']]} to play.")
+                render_game_status(
+                    f"Waiting for {players[state['current_turn']]} to play.",
+                    embedded_in_board=embedded_in_board,
+                    text_scale_pct=text_scale_pct,
+                )
             else:
                 st.caption("Select a legal card, then tap ✓ beside the cards to play it.")
         elif state["status"] == "round_review":
-            st.info("All cards have been played. The host reviews the trick totals.")
+            render_game_status(
+                "All cards have been played. The host reviews the trick totals.",
+                embedded_in_board=embedded_in_board,
+                text_scale_pct=text_scale_pct,
+            )
             if is_host:
                 st.caption(
                     "Correct any player's total if needed; totals must still add up to the round size."
@@ -692,9 +988,14 @@ def render_hand_and_actions(
                     ):
                         try:
                             store.correct_trick_count(code, name, player, int(corrected))
-                            st.rerun()
+                            rerun_live_room_fragment()
                         except ValueError as exc:
-                            st.error(str(exc))
+                            render_game_status(
+                                str(exc),
+                                "error",
+                                embedded_in_board=embedded_in_board,
+                                text_scale_pct=text_scale_pct,
+                            )
                 if st.button(
                     "All trick counts good — score round",
                     type="primary",
@@ -702,11 +1003,31 @@ def render_hand_and_actions(
                 ):
                     try:
                         store.finalize_round(code, name)
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
-                        st.error(str(exc))
+                        render_game_status(
+                            str(exc),
+                            "error",
+                            embedded_in_board=embedded_in_board,
+                            text_scale_pct=text_scale_pct,
+                        )
             else:
-                st.info("Waiting for the host to confirm the trick totals.")
+                render_game_status(
+                    "Waiting for the host to confirm the trick totals.",
+                    embedded_in_board=embedded_in_board,
+                    text_scale_pct=text_scale_pct,
+                )
+
+
+def format_table_card_html(card_play: dict | None) -> str:
+    """Return an escaped, theme-independent badge for a card shown in the player table."""
+    if not card_play:
+        return '<span class="fb-current-card fb-current-empty">—</span>'
+    card = Card(Suit(card_play["suit"]), int(card_play["rank"]))
+    ink_class = (
+        "fb-current-red" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "fb-current-black"
+    )
+    return f'<span class="fb-current-card {ink_class}">{html.escape(card_label(card))}</span>'
 
 
 def render_player_table(
@@ -742,15 +1063,6 @@ def render_player_table(
         if latest_trick
         else None
     )
-
-    def card_value(card_play):
-        if not card_play:
-            return '<span class="fb-current-card fb-current-empty">—</span>'
-        card = Card(Suit(card_play["suit"]), int(card_play["rank"]))
-        ink_class = (
-            "fb-current-red" if card.suit in (Suit.HEARTS, Suit.DIAMONDS) else "fb-current-black"
-        )
-        return f'<span class="fb-current-card {ink_class}">{html.escape(card_label(card))}</span>'
 
     headers = [
         "Player",
@@ -825,9 +1137,9 @@ def render_player_table(
             str(state["scores"].get(player, 0)),
             str(state["bids"].get(player, "—")),
             str(state["tricks"].get(player, 0)),
-            card_value(current_play),
+            format_table_card_html(current_play),
             " · ".join(current_markers) or "—",
-            card_value(last_play),
+            format_table_card_html(last_play),
             " · ".join(last_markers) or "—",
         ]
         html_rows.append("<tr>")
@@ -927,6 +1239,7 @@ def render_fit_table(rows: list[dict]) -> None:
 
 @st.dialog("Current scores")
 def show_scores(scores: dict, dealer: str, round_results: list[dict]):
+    """Show current cumulative scores and completed round summaries."""
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     unique_scores = sorted({score for _, score in ordered}, reverse=True)
     ranks = {score: index + 1 for index, score in enumerate(unique_scores)}
@@ -954,6 +1267,7 @@ def show_scores(scores: dict, dealer: str, round_results: list[dict]):
 
 @st.dialog("Trick complete")
 def show_trick_winner(winner: str, plays: list[dict]):
+    """Announce a completed trick winner and the cards played in order."""
     st.success(f"{winner} won the trick!")
     st.write(
         " · ".join(
@@ -1196,12 +1510,8 @@ def render_landing_page():
 
 
 def is_mobile_client() -> bool:
-    """Use the browser user-agent to choose a phone-friendly single-panel layout."""
-    try:
-        user_agent = st.context.headers.get("User-Agent", "").lower()
-    except Exception:
-        return False
-    return any(token in user_agent for token in ("iphone", "android", "mobile", "ipod"))
+    """Return the automatic compact-layout classification for the current browser."""
+    return detect_compact_client(browser_user_agent())
 
 
 def launch_local_pygame(code: str, host_name: str) -> None:
@@ -1291,7 +1601,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         if submitted:
             try:
                 store.submit_manual_bids(code, name, {p: int(v) for p, v in bids.items()})
-                st.rerun()
+                rerun_live_room_fragment()
             except ValueError as exc:
                 st.error(str(exc))
 
@@ -1326,7 +1636,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
             ):
                 try:
                     store.correct_bid(code, name, correction_player, int(revised))
-                    st.rerun()
+                    rerun_live_room_fragment()
                 except ValueError as exc:
                     st.error(str(exc))
         if st.button(
@@ -1336,7 +1646,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         ):
             try:
                 store.confirm_bids(code, name)
-                st.rerun()
+                rerun_live_room_fragment()
             except ValueError as exc:
                 st.error(str(exc))
 
@@ -1357,7 +1667,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         if submitted:
             try:
                 store.submit_manual_tricks(code, name, {p: int(v) for p, v in tricks.items()})
-                st.rerun()
+                rerun_live_room_fragment()
             except ValueError as exc:
                 st.error(str(exc))
 
@@ -1381,7 +1691,7 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
             ):
                 try:
                     store.correct_trick_count(code, name, correction_player, int(revised))
-                    st.rerun()
+                    rerun_live_room_fragment()
                 except ValueError as exc:
                     st.error(str(exc))
         if st.button(
@@ -1391,9 +1701,134 @@ def render_local_score_game(code: str, name: str, state: dict, players: list[str
         ):
             try:
                 store.finalize_round(code, name)
-                st.rerun()
+                rerun_live_room_fragment()
             except ValueError as exc:
                 st.error(str(exc))
+
+
+def render_room_hand_panel(
+    code: str,
+    name: str,
+    state: dict,
+    players: list[str],
+    player_index: int,
+    round_no: int,
+    is_host: bool,
+    store: OnlineRoomStore,
+    *,
+    compact_hand: bool,
+    embedded_in_board: bool,
+    card_width_px: int,
+    max_cards_per_row: int,
+    text_scale_pct: int = 100,
+    sticky_actions: bool = False,
+) -> None:
+    """Render the viewer's native hand controls in a standalone panel or the felt mat."""
+    panel_key = f"fb_hand_actions_{code}_{player_index}"
+    if sticky_actions:
+        # On touch layouts, keep the active hand/actions reachable while the player
+        # scrolls through the board or other room information. The panel itself can
+        # scroll when a large hand or host review controls need more vertical space.
+        st.markdown(
+            f"""
+            <style>
+            .st-key-{panel_key} {{
+                position:sticky !important;
+                bottom:max(6px, env(safe-area-inset-bottom)) !important;
+                z-index:80 !important;
+                max-height:min(46svh, 390px) !important;
+                overflow-y:auto !important; overflow-x:clip !important;
+                scroll-margin-bottom:env(safe-area-inset-bottom) !important;
+                overscroll-behavior:contain !important;
+                overflow-anchor:auto !important;
+                padding:8px 9px calc(10px + env(safe-area-inset-bottom)) !important;
+                border:1px solid #b8d8c8 !important;
+                border-radius:12px !important;
+                background:rgba(8, 48, 34, .97) !important;
+                box-shadow:0 -4px 18px #0005 !important;
+            }}
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+    render_hand_and_actions(
+        code=code,
+        name=name,
+        state=state,
+        players=players,
+        player_index=player_index,
+        round_no=round_no,
+        is_host=is_host,
+        store=store,
+        compact_hand=compact_hand,
+        bordered=not embedded_in_board,
+        section_title="Your hand",
+        card_width_px=card_width_px,
+        max_cards_per_row=max_cards_per_row,
+        embedded_in_board=embedded_in_board,
+        text_scale_pct=text_scale_pct,
+        panel_key=panel_key if (embedded_in_board or sticky_actions) else None,
+    )
+
+
+def render_room_visual_panel(
+    state: dict,
+    players: list[str],
+    player_index: int,
+    active_index: int | None,
+    current_winner: int | None,
+    board_width_px: int,
+    board_height_px: int,
+    board_text_scale_pct: int,
+    *,
+    integrated_mat: bool = False,
+    compact_layout: bool = False,
+) -> None:
+    """Render a responsive board panel using the current room state."""
+    render_visual_board(
+        state,
+        players,
+        player_index,
+        active_index,
+        current_winner,
+        board_width_px=board_width_px,
+        board_height_px=board_height_px,
+        integrated_mat=integrated_mat,
+        text_scale_pct=board_text_scale_pct,
+        compact_layout=compact_layout,
+    )
+
+
+def render_room_table_panel(
+    code: str,
+    state: dict,
+    players: list[str],
+    active_index: int | None,
+    current_winner: int | None,
+    current_plays: list[dict],
+) -> None:
+    """Render trump, current trick, turn information and the detailed player table."""
+    leader_index = state["leader_index"]
+    trump_suit, trump_rank = state["trump_card"]
+    trump_card = Card(Suit(trump_suit), int(trump_rank))
+    trump_col, trick_col = st.columns([1, 3], vertical_alignment="center")
+    with trump_col:
+        st.markdown("**Trump card**")
+        render_hand_cards(
+            [trump_card],
+            compact=not st.session_state.get(f"show_card_faces_{code}", True),
+        )
+    with trick_col:
+        render_play_sequence(current_plays, "Cards played this trick — in play order")
+        if current_winner is not None:
+            st.caption(f"Currently winning this trick: {players[current_winner]}")
+    st.write(f"**Led by:** {players[leader_index]}")
+    if active_index is not None:
+        phase_label = "Bid turn" if state["status"] == "bidding" else "Current turn"
+        st.write(f"**{phase_label}:** {players[active_index]}")
+    else:
+        st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
+    render_player_table(state, players, leader_index, active_index, current_winner, current_plays)
 
 
 def render_room(code: str, name: str):
@@ -1489,7 +1924,7 @@ def render_room(code: str, name: str):
                             player_id=player_record["player_id"],
                             player_color=local_color,
                         )
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
                         st.error(str(exc))
             else:
@@ -1509,7 +1944,7 @@ def render_room(code: str, name: str):
                 if st.button("Remove selected player", key=f"remove_lobby_player_button_{code}"):
                     try:
                         store.remove_lobby_player(code, name, player_to_remove)
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
                         st.error(str(exc))
         elif not is_host and not local_mode:
@@ -1555,7 +1990,7 @@ def render_room(code: str, name: str):
                             raise
                     else:
                         store.start_game(code, name)
-                    st.rerun()
+                    rerun_live_room_fragment()
                 except (ImportError, OSError, ValueError, RuntimeError) as exc:
                     st.error(str(exc))
         else:
@@ -1609,12 +2044,12 @@ def render_room(code: str, name: str):
                     try:
                         store.save_to_history(code, name)
                         st.success("Game saved to player records.")
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
                         st.error(str(exc))
                 if discard_game:
                     st.session_state[f"confirm_discard_{code}"] = True
-                    st.rerun()
+                    rerun_live_room_fragment()
                 if st.session_state.get(f"confirm_discard_{code}"):
                     st.warning(
                         "Discard this completed game? It will be removed from the room list and "
@@ -1638,7 +2073,7 @@ def render_room(code: str, name: str):
                             st.error(str(exc))
                     if cancel_discard:
                         st.session_state.pop(f"confirm_discard_{code}", None)
-                        st.rerun()
+                        rerun_live_room_fragment()
             else:
                 st.success(
                     f"Saved as game #{state['history_game_number']} ({state['history_game_id']})."
@@ -1686,7 +2121,7 @@ def render_room(code: str, name: str):
                             code, name, int(rematch_start), int(rematch_end), rematch_double
                         )
                         st.session_state.pop(f"confirm_discard_{code}", None)
-                        st.rerun()
+                        rerun_live_room_fragment()
                     except ValueError as exc:
                         st.error(str(exc))
         else:
@@ -1712,7 +2147,8 @@ def render_room(code: str, name: str):
     round_no = state["round_sequence"][state["round_index"]]
     up_rounds = state["end_round"] - state["start_round"] + 1
     direction = "UP" if state["round_index"] < up_rounds else "DOWN"
-    mobile_client = is_mobile_client()
+    detected_compact_client = is_mobile_client()
+    mobile_client = detected_compact_client
     player_index = players.index(name)
 
     active_index = None
@@ -1736,10 +2172,10 @@ def render_room(code: str, name: str):
         if st.button("Current scores", use_container_width=True):
             show_scores(state["scores"], players[state["dealer_index"]], state["round_results"])
 
-    view_key = f"game_view_mode_v2_{code}"
+    view_key = f"game_view_mode_v3_{code}"
     if view_key not in st.session_state:
-        # New and existing room sessions open on the visual game mat after this update.
-        # The new key intentionally avoids reviving a stale table-view default.
+        # Existing sessions get the requested visual-mat default instead of reviving
+        # a previously saved table/split selection. The selected view then persists.
         st.session_state[view_key] = "Visual game mat"
     view_options = [
         "Visual game mat",
@@ -1758,122 +2194,154 @@ def render_room(code: str, name: str):
             label_visibility="collapsed",
         )
 
-    board_scale_pct = 100
-    board_aspect_ratio = 1.25
+    board_width_px = 1400
+    board_height_px = 460 if mobile_client else 600
     board_text_scale_pct = 100
+    hand_size_pct = 100
     has_visual_board = view_mode in {"Visual game mat", "Split screen: hand + game mat"}
     split_mode = view_mode.startswith("Split screen:")
     ratio = 50
 
-    if has_visual_board and split_mode and not mobile_client:
-        ratio_col, size_col, shape_col, text_col = st.columns(4)
-        with ratio_col:
-            ratio = st.slider(
-                "Panel split — hand / game mat (%)",
-                min_value=25,
-                max_value=75,
-                value=50,
-                step=5,
-                key=f"panel_ratio_{code}",
-                help="Controls the relative widths of the hand and game-mat panels.",
-            )
-        with size_col:
-            board_scale_pct = st.slider(
-                "Game mat width (% of panel)",
-                min_value=50,
-                max_value=100,
-                value=100,
-                step=5,
-                key=f"visual_board_scale_v2_{code}",
-                help="Panel split sets the column width; this slider then sets the board width within that column.",
-            )
-        with shape_col:
-            aspect_value = st.slider(
-                "Mat width ÷ height (%)",
-                min_value=90,
-                max_value=200,
-                value=140,
-                step=5,
-                key=f"visual_board_aspect_v2_{code}",
-            )
-            board_aspect_ratio = aspect_value / 100
-        with text_col:
-            board_text_scale_pct = st.slider(
-                "Game mat text size (%)",
-                min_value=70,
-                max_value=130,
-                value=100,
-                step=5,
-                key=f"visual_board_text_{code}",
-            )
-    elif has_visual_board:
-        if mobile_client:
-            board_scale_pct = st.slider(
-                "Game mat width (% of screen)",
-                min_value=50,
-                max_value=100,
-                value=100,
-                step=5,
-                key=f"visual_board_scale_v2_{code}",
-                help="Changes the width of the entire felt surface, including your hand and controls.",
-            )
-            aspect_value = st.slider(
-                "Mat width ÷ height (%)",
-                min_value=90,
-                max_value=200,
-                value=140,
-                step=5,
-                key=f"visual_board_aspect_v2_{code}",
-            )
-            board_aspect_ratio = aspect_value / 100
-            board_text_scale_pct = st.slider(
-                "Game mat text size (%)",
-                min_value=70,
-                max_value=130,
-                value=100,
-                step=5,
-                key=f"visual_board_text_{code}",
-            )
-        else:
-            size_col, shape_col, text_col = st.columns(3)
-            with size_col:
-                board_scale_pct = st.slider(
-                    "Game mat width (% of available screen)",
-                    min_value=50,
-                    max_value=100,
-                    value=100,
-                    step=5,
-                    key=f"visual_board_scale_v2_{code}",
-                    help="Changes the width of the whole felt mat and hand panel, not just the drawing inside it.",
-                )
-            with shape_col:
-                aspect_value = st.slider(
-                    "Mat width ÷ height (%)",
-                    min_value=90,
-                    max_value=200,
-                    value=140,
-                    step=5,
-                    key=f"visual_board_aspect_v2_{code}",
-                )
-                board_aspect_ratio = aspect_value / 100
-            with text_col:
-                board_text_scale_pct = st.slider(
-                    "Game mat text size (%)",
-                    min_value=70,
-                    max_value=130,
-                    value=100,
-                    step=5,
-                    key=f"visual_board_text_{code}",
-                )
-    elif split_mode and not mobile_client:
-        ratio = st.slider(
-            "Panel split — hand / table (%)",
-            min_value=25,
-            max_value=75,
-            value=50,
-            step=5,
-            key=f"panel_ratio_{code}",
+    # Keep the tablet override visible outside the collapsed settings panel. Some iPads
+    # request a macOS/desktop user-agent, so a manual Compact choice must remain easy to find.
+    show_display_settings = has_visual_board or split_mode
+    if show_display_settings:
+        layout_preference = st.selectbox(
+            "Screen layout",
+            ["Automatic", "Compact / touch", "Wide / desktop"],
+            key=f"screen_layout_preference_{code}",
+            help=(
+                "Automatic detects common phones and tablets. Choose Compact on a tablet "
+                "if it opens in desktop mode, or Wide if you prefer side-by-side panels."
+            ),
         )
+        mobile_client = resolve_compact_layout(layout_preference, browser_user_agent())
+        with st.expander("Display settings", expanded=not mobile_client):
+            if split_mode and not mobile_client:
+                ratio = st.slider(
+                    "Panel split — hand / game view (%)",
+                    min_value=25,
+                    max_value=75,
+                    value=50,
+                    step=5,
+                    key=f"panel_ratio_{code}",
+                    help="Controls how much horizontal space belongs to the hand panel.",
+                )
+
+            if mobile_client:
+                # Single-column controls avoid Streamlit's mobile column stacking and
+                # make every setting easy to reach on a narrow screen.
+                if has_visual_board:
+                    board_width_px = st.slider(
+                        "Game mat maximum width (pixels)",
+                        min_value=320,
+                        max_value=2000,
+                        value=1400,
+                        step=20,
+                        key=f"visual_board_width_px_v4_{code}",
+                        help="Sets the maximum width; the board still shrinks to fit a phone or split panel.",
+                    )
+                    board_height_px = st.slider(
+                        "Game mat height (pixels)",
+                        min_value=380,
+                        max_value=1400,
+                        value=460,
+                        step=20,
+                        key=f"visual_board_height_px_v5_{code}",
+                        help="Sets height independently of width and scales text/seat spacing to avoid overlap.",
+                    )
+                    board_text_scale_pct = st.slider(
+                        "Game mat text size (%)",
+                        min_value=60,
+                        max_value=180,
+                        value=110,
+                        step=5,
+                        key=f"visual_board_text_v2_{code}",
+                    )
+                hand_size_pct = st.slider(
+                    "Hand card size (%)",
+                    min_value=60,
+                    max_value=160,
+                    value=100,
+                    step=5,
+                    key=f"visual_hand_size_v4_{code}",
+                    help="Adjusts card width and height; the layout wraps cards to fit the available space.",
+                )
+            else:
+                if has_visual_board:
+                    width_col, height_col, text_col, hand_col = st.columns(4)
+                    with width_col:
+                        board_width_px = st.slider(
+                            "Game mat maximum width (pixels)",
+                            min_value=320,
+                            max_value=2000,
+                            value=1400,
+                            step=20,
+                            key=f"visual_board_width_px_v4_{code}",
+                            help="Sets the maximum width; the board shrinks to fit smaller screens and split panels.",
+                        )
+                    with height_col:
+                        board_height_px = st.slider(
+                            "Game mat height (pixels)",
+                            min_value=380,
+                            max_value=1400,
+                            value=600,
+                            step=20,
+                            key=f"visual_board_height_px_v5_{code}",
+                            help="Sets height independently of width. Player count and text size can enforce a larger minimum to prevent overlap.",
+                        )
+                    with text_col:
+                        board_text_scale_pct = st.slider(
+                            "Game mat text size (%)",
+                            min_value=60,
+                            max_value=180,
+                            value=110,
+                            step=5,
+                            key=f"visual_board_text_v2_{code}",
+                        )
+                    with hand_col:
+                        hand_size_pct = st.slider(
+                            "Hand card size (%)",
+                            min_value=60,
+                            max_value=160,
+                            value=100,
+                            step=5,
+                            key=f"visual_hand_size_v4_{code}",
+                            help="Adjusts card width and height; the layout wraps cards to fit the available space.",
+                        )
+                else:
+                    hand_size_pct = st.slider(
+                        "Hand card size (%)",
+                        min_value=60,
+                        max_value=160,
+                        value=100,
+                        step=5,
+                        key=f"visual_hand_size_v4_{code}",
+                    )
+            if has_visual_board:
+                compact_seats = use_compact_player_seats(len(players), mobile_client)
+                minimum_height = board_minimum_height_px(
+                    len(players), board_text_scale_pct, compact_seats=compact_seats
+                )
+                if board_height_px < minimum_height:
+                    st.caption(
+                        f"The current player count and text size require at least "
+                        f"{minimum_height}px of board height."
+                    )
+                minimum_width = board_minimum_width_px(len(players), compact_seats=compact_seats)
+                if board_width_px < minimum_width:
+                    st.caption(
+                        f"With {len(players)} players, the mat expands to at least "
+                        f"{minimum_width}px and scrolls horizontally to prevent seat overlap."
+                    )
+
+    hand_panel_width_pct = ratio if split_mode and not mobile_client else 100
+    hand_card_width = calculate_hand_card_width(
+        hand_size_pct,
+        board_width_px,
+        mobile_client,
+        panel_width_pct=hand_panel_width_pct,
+    )
 
     current_plays = state["trick_plays"]
     current_winner = (
@@ -1888,122 +2356,80 @@ def render_room(code: str, name: str):
         else None
     )
 
-    def render_hand_panel(
-        compact_hand: bool = False,
-        embedded_in_board: bool = False,
-        card_width_px: int = 68,
-        max_cards_per_row: int | None = None,
-    ):
-        render_hand_and_actions(
-            code=code,
-            name=name,
-            state=state,
-            players=players,
-            player_index=player_index,
-            round_no=round_no,
-            is_host=is_host,
-            store=store,
-            compact_hand=compact_hand,
-            bordered=not embedded_in_board,
-            section_title=("THIS IS YOUR HAND" if embedded_in_board else "Your hand"),
-            card_width_px=card_width_px,
-            max_cards_per_row=(
-                max_cards_per_row if max_cards_per_row is not None else (5 if mobile_client else 8)
-            ),
-            embedded_in_board=embedded_in_board,
-        )
-
-    def render_visual_panel(viewer_hand_label: str = "YOUR HAND · LEFT PANEL"):
-        render_visual_board(
-            state,
-            players,
-            player_index,
-            active_index,
-            current_winner,
-            board_scale_pct=board_scale_pct,
-            aspect_ratio=board_aspect_ratio,
-            viewer_hand_label=viewer_hand_label,
-            text_scale_pct=board_text_scale_pct,
-        )
-
-    def render_table_panel():
-        leader_index = state["leader_index"]
-        trump_suit, trump_rank = state["trump_card"]
-        trump_card = Card(Suit(trump_suit), int(trump_rank))
-        trump_col, trick_col = st.columns([1, 3], vertical_alignment="center")
-        with trump_col:
-            st.markdown("**Trump card**")
-            render_hand_cards(
-                [trump_card],
-                compact=not st.session_state.get(f"show_card_faces_{code}", True),
-            )
-        with trick_col:
-            render_play_sequence(current_plays, "Cards played this trick — in play order")
-            if current_winner is not None:
-                st.caption(f"Currently winning this trick: {players[current_winner]}")
-        st.write(f"**Led by:** {players[leader_index]}")
-        if active_index is not None:
-            phase_label = "Bid turn" if state["status"] == "bidding" else "Current turn"
-            st.write(f"**{phase_label}:** {players[active_index]}")
-        else:
-            st.write(f"**Phase:** {state['status'].replace('_', ' ').title()}")
-        render_player_table(
-            state, players, leader_index, active_index, current_winner, current_plays
-        )
-
     if view_mode == "Visual game mat":
-        # The keyed container is the full felt surface, including the board, hand,
-        # bidding/trick controls, and hand-size slider. Its width follows the mat slider.
+        # One keyed Streamlit container is the complete felt surface: board, hand,
+        # private card buttons, and the current phase controls.
         mat_key = f"visual_game_mat_{code}"
-        mat_width = max(50, min(100, int(board_scale_pct)))
+        compact_seats = use_compact_player_seats(len(players), mobile_client)
+        mat_width_px = max(
+            normalize_board_width(board_width_px),
+            board_minimum_width_px(len(players), compact_seats=compact_seats),
+        )
+        widget_background = "var(--secondary-background-color)"
+        widget_foreground = "var(--text-color)"
+        widget_border = "var(--text-color)"
+
         st.markdown(
             f"""
             <style>
             .st-key-{mat_key} {{
-                display:block !important;
-                flex:0 1 auto !important;
-                align-self:center !important;
-                width:{mat_width}% !important;
-                max-width:1400px !important;
-                min-width:0 !important;
-                margin-left:auto !important;
-                margin-right:auto !important;
+                display:block !important; flex:0 1 auto !important; align-self:center !important;
+                width:100% !important; max-width:{mat_width_px}px !important; min-width:0 !important;
+                margin-left:auto !important; margin-right:auto !important;
                 box-sizing:border-box !important;
+                overflow-anchor:auto !important;
                 background:radial-gradient(circle at 50% 46%, #2c7653 0%, #1b5a3e 56%, #103c2b 100%);
                 border:6px solid #8b6c46; border-radius:28px;
-                padding:12px 16px 18px; box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004;
+                padding:12px 16px 18px;
+                box-shadow:inset 0 0 0 3px #ffffff30, 0 5px 15px #0004;
                 color:#fff;
-                --fb-mat-widget-bg:#ffffff;
-                --fb-mat-widget-fg:#172019;
-                --fb-mat-widget-border:#5f7568;
-                --fb-mat-widget-placeholder:#64736a;
+                --fb-mat-widget-bg:{widget_background};
+                --fb-mat-widget-fg:{widget_foreground};
+                --fb-mat-widget-border:{widget_border};
             }}
-            [data-theme="dark"] .st-key-{mat_key},
-            .stApp[data-theme="dark"] .st-key-{mat_key} {{
-                --fb-mat-widget-bg:#17251f;
-                --fb-mat-widget-fg:#f4faf6;
-                --fb-mat-widget-border:#9bb8a7;
-                --fb-mat-widget-placeholder:#a9c1b3;
-            }}
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] h1,
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] h2,
             .st-key-{mat_key} [data-testid="stMarkdownContainer"] h3,
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] h4,
             .st-key-{mat_key} [data-testid="stMarkdownContainer"] p,
+            .st-key-{mat_key} [data-testid="stMarkdownContainer"] li,
+            .st-key-{mat_key} [data-testid="stWidgetLabel"],
             .st-key-{mat_key} [data-testid="stWidgetLabel"] p,
-            .st-key-{mat_key} [data-testid="stCaptionContainer"] {{ color:#fff !important; }}
-            .st-key-{mat_key} .fb-hand-heading {{
-                color:#fff2bd; font-size:.62rem; font-weight:850; letter-spacing:.055em;
-                line-height:1.1; margin:2px 0 6px; text-transform:uppercase;
+            .st-key-{mat_key} [data-testid="stCaptionContainer"],
+            .st-key-{mat_key} [data-testid="stCaptionContainer"] p,
+            .st-key-{mat_key} .fb-game-status {{
+                color:#fff !important;
+                -webkit-text-fill-color:#fff !important;
+                font-size:{scaled_font_px(16, board_text_scale_pct)}px !important;
+                line-height:1.3 !important;
             }}
-            .st-key-{mat_key} [data-testid="stAlert"] {{
+            .st-key-{mat_key} .fb-hand-heading {{
+                display:flex !important; align-items:center !important;
+                position:relative !important; isolation:isolate !important; z-index:5 !important;
+                clear:both !important; flex:0 0 auto !important;
+                width:100% !important; min-height:30px !important; box-sizing:border-box !important;
+                color:#fff2bd !important; -webkit-text-fill-color:#fff2bd !important;
+                background:#103f2d !important; border-left:4px solid #f4e7bd !important;
+                border-radius:5px !important; padding:6px 10px !important;
+                font-size:{scaled_font_px(11.5, board_text_scale_pct)}px !important;
+                font-weight:850; letter-spacing:.055em; line-height:1.25;
+                margin:14px 0 20px !important; text-transform:uppercase;
+            }}
+            .st-key-{mat_key} [data-testid="stAlert"],
+            .st-key-{mat_key} [role="alert"] {{
                 background:var(--fb-mat-widget-bg) !important;
                 color:var(--fb-mat-widget-fg) !important;
                 border:1px solid var(--fb-mat-widget-border) !important;
                 border-radius:8px !important;
             }}
-            .st-key-{mat_key} [data-testid="stAlert"] p,
-            .st-key-{mat_key} [data-testid="stAlert"] span,
-            .st-key-{mat_key} [data-testid="stAlert"] div,
-            .st-key-{mat_key} [data-testid="stAlert"] svg {{
+            .st-key-{mat_key} [data-testid="stAlert"] *,
+            .st-key-{mat_key} [role="alert"] * {{
                 color:var(--fb-mat-widget-fg) !important;
+                -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
+                font-size:{scaled_font_px(14.7, board_text_scale_pct)}px !important;
+            }}
+            .st-key-{mat_key} [data-testid="stAlert"] svg,
+            .st-key-{mat_key} [role="alert"] svg {{
                 fill:var(--fb-mat-widget-fg) !important;
             }}
             .st-key-{mat_key} [data-testid="stNumberInput"] input,
@@ -2013,18 +2439,28 @@ def render_room(code: str, name: str):
                 color:var(--fb-mat-widget-fg) !important;
                 -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
                 border-color:var(--fb-mat-widget-border) !important;
+                font-size:{scaled_font_px(16, board_text_scale_pct)}px !important;
+            }}
+            .st-key-{mat_key} [data-testid="stNumberInput"] input::placeholder,
+            .st-key-{mat_key} [data-testid="stTextInput"] input::placeholder {{
+                color:var(--fb-mat-widget-fg) !important;
+                -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
+                opacity:.72 !important;
             }}
             .st-key-{mat_key} [data-testid="stSelectbox"] [data-baseweb="select"] *,
             .st-key-{mat_key} [data-testid="stNumberInput"] button {{
                 color:var(--fb-mat-widget-fg) !important;
+                -webkit-text-fill-color:var(--fb-mat-widget-fg) !important;
                 fill:var(--fb-mat-widget-fg) !important;
             }}
-            .st-key-{mat_key} [data-testid="stNumberInput"] input::placeholder,
-            .st-key-{mat_key} [data-testid="stTextInput"] input::placeholder {{
-                color:color-mix(in srgb, var(--fb-mat-widget-fg) 62%, transparent) !important;
-                -webkit-text-fill-color:color-mix(in srgb, var(--fb-mat-widget-fg) 62%, transparent) !important;
+            .st-key-{mat_key} [data-testid="stWidgetLabel"] {{
+                color:#fff !important; -webkit-text-fill-color:#fff !important;
+                font-size:{scaled_font_px(14.4, board_text_scale_pct)}px !important;
             }}
-            .st-key-{mat_key} [data-testid="stWidgetLabel"] {{ color:#fff !important; }}
+            .st-key-{mat_key} [data-testid="stButton"] button {{
+                font-size:{scaled_font_px(14, board_text_scale_pct)}px !important;
+                line-height:1.25 !important; white-space:normal !important;
+            }}
             .st-key-{mat_key} [data-testid="stButton"] button[kind="primary"] {{
                 background:#f4e7bd !important; color:#2b2415 !important;
                 -webkit-text-fill-color:#2b2415 !important; border:1px solid #c9b477 !important;
@@ -2049,91 +2485,158 @@ def render_room(code: str, name: str):
                 -webkit-text-fill-color:#fff !important;
             }}
             @media (max-width:640px) {{
-                .st-key-{mat_key} {{ border-width:4px; padding:8px 8px 12px; }}
+                .st-key-{mat_key} {{ border-width:4px; border-radius:18px; padding:8px 8px 12px; }}
             }}
             </style>
             """,
             unsafe_allow_html=True,
         )
         with st.container(key=mat_key):
-            render_visual_board(
+            render_room_visual_panel(
                 state,
                 players,
                 player_index,
                 active_index,
                 current_winner,
-                board_scale_pct=board_scale_pct,
-                aspect_ratio=board_aspect_ratio,
-                viewer_hand_label="YOUR HAND",
+                board_width_px=mat_width_px,
+                board_height_px=board_height_px,
+                board_text_scale_pct=board_text_scale_pct,
                 integrated_mat=True,
+                compact_layout=mobile_client,
             )
-            # This slider sits immediately below the visual board and directly controls
-            # the native card buttons rendered below it.
-            hand_size_pct = st.slider(
-                "Hand card size",
-                min_value=70,
-                max_value=135,
-                value=100,
-                step=5,
-                key=f"visual_hand_size_v2_{code}",
-                help="Adjusts the actual width and height of each card in your hand.",
-            )
-            base_card_width = 64 if mobile_client else 88
-            mat_card_factor = 0.78 + (0.22 * board_scale_pct / 100)
-            hand_card_width = round(base_card_width * mat_card_factor * hand_size_pct / 100)
-            hand_card_width = max(40, min(120, hand_card_width))
-            if mobile_client:
-                cards_per_row = 3 if mat_width <= 65 else 5
-            else:
-                cards_per_row = max(3, min(8, round(4 + (mat_width - 50) / 12.5)))
-            render_hand_panel(
+            # The playable card buttons and phase prompts are children of the same felt
+            # container, immediately below the board rather than in a separate panel.
+            render_room_hand_panel(
+                code,
+                name,
+                state,
+                players,
+                player_index,
+                round_no,
+                is_host,
+                store,
                 compact_hand=not st.session_state.get(f"show_card_faces_{code}", True),
                 embedded_in_board=True,
                 card_width_px=hand_card_width,
-                max_cards_per_row=cards_per_row,
+                max_cards_per_row=8,
+                text_scale_pct=board_text_scale_pct,
+                sticky_actions=mobile_client,
             )
     elif view_mode == "Split screen: hand + game mat":
         if mobile_client:
-            render_hand_panel(
-                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True)
+            render_room_hand_panel(
+                code,
+                name,
+                state,
+                players,
+                player_index,
+                round_no,
+                is_host,
+                store,
+                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True),
+                embedded_in_board=False,
+                card_width_px=hand_card_width,
+                max_cards_per_row=8,
+                text_scale_pct=board_text_scale_pct,
+                sticky_actions=True,
             )
-            render_visual_panel("YOUR HAND · PLAYABLE HAND ABOVE")
+            render_room_visual_panel(
+                state,
+                players,
+                player_index,
+                active_index,
+                current_winner,
+                board_width_px,
+                board_height_px,
+                board_text_scale_pct,
+                compact_layout=mobile_client,
+            )
         else:
             hand_col, game_col = st.columns([ratio, 100 - ratio], gap="medium")
             with hand_col:
-                render_hand_panel(
+                render_room_hand_panel(
+                    code,
+                    name,
+                    state,
+                    players,
+                    player_index,
+                    round_no,
+                    is_host,
+                    store,
                     compact_hand=(
                         ratio < 45 or not st.session_state.get(f"show_card_faces_{code}", True)
-                    )
+                    ),
+                    embedded_in_board=False,
+                    card_width_px=hand_card_width,
+                    max_cards_per_row=8,
+                    text_scale_pct=board_text_scale_pct,
                 )
             with game_col:
-                render_visual_panel("YOUR HAND · LEFT PANEL")
+                render_room_visual_panel(
+                    state,
+                    players,
+                    player_index,
+                    active_index,
+                    current_winner,
+                    board_width_px,
+                    board_height_px,
+                    board_text_scale_pct,
+                    compact_layout=mobile_client,
+                )
     else:
         if mobile_client:
-            render_hand_panel(
-                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True)
+            render_room_hand_panel(
+                code,
+                name,
+                state,
+                players,
+                player_index,
+                round_no,
+                is_host,
+                store,
+                compact_hand=not st.session_state.get(f"show_card_faces_{code}", True),
+                embedded_in_board=False,
+                card_width_px=hand_card_width,
+                max_cards_per_row=8,
+                sticky_actions=True,
             )
-            render_table_panel()
+            render_room_table_panel(
+                code, state, players, active_index, current_winner, current_plays
+            )
         else:
             hand_col, game_col = st.columns([ratio, 100 - ratio], gap="medium")
             with hand_col:
-                render_hand_panel(
+                render_room_hand_panel(
+                    code,
+                    name,
+                    state,
+                    players,
+                    player_index,
+                    round_no,
+                    is_host,
+                    store,
                     compact_hand=(
                         ratio < 45 or not st.session_state.get(f"show_card_faces_{code}", True)
-                    )
+                    ),
+                    embedded_in_board=False,
+                    card_width_px=hand_card_width,
+                    max_cards_per_row=8,
                 )
             with game_col:
-                render_table_panel()
+                render_room_table_panel(
+                    code, state, players, active_index, current_winner, current_plays
+                )
 
     render_round_feedback_and_history(state, players, round_no, current_plays)
 
 
+@st.fragment(run_every="3s")
+def render_live_room(code: str, name: str) -> None:
+    """Refresh one connected room on a timer without rerunning the landing page."""
+    render_room(code, name)
+
+
 if "room_code" in st.session_state:
-
-    @st.fragment(run_every="3s")
-    def live_room(code: str, name: str):
-        render_room(code, name)
-
-    live_room(st.session_state["room_code"], st.session_state["player_name"])
+    render_live_room(st.session_state["room_code"], st.session_state["player_name"])
 else:
     render_landing_page()

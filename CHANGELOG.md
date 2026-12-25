@@ -1,12 +1,25 @@
 ## [Unreleased]
 
+### Fixed
+- Replaced the hand's responsive `st.columns` rows with a wrapping, overlapping flex fan of native card buttons; each card keeps a usable exposed tap target, selected cards rise above neighbors, and illegal cards remain visibly disabled.
+- Replaced hard-coded alert colors with Streamlit's resolved theme variables for status messages, inputs and placeholders, improving contrast when the browser switches between light and dark mode.
+- Added a visible explanation when player count forces a larger minimum board width or height to prevent seats and labels from overlapping.
+- Corrected the board renderer's stale reference to the removed `height_vh` variable, which could raise `NameError` before the visual board rendered.
+- Made text scaling effective across the full 60–180% range and consolidated board font sizes into one tested helper; increased baseline label sizes for readability.
+- Widened the independent board-width and board-height ranges, versioned the Streamlit widget keys so previous values do not mask the updated controls, and made the full visual view use one integrated felt surface.
+- Increased spacing and minimum height around the hand heading so it cannot overlap the first card row.
+
 ### Added
 - Host-controlled rematches within the same room: the previous game is saved to history, room players and credentials are retained, the host chooses a new round range and duplicate-maximum setting, and the room returns to an open lobby with fresh zeroed scores.
 - Lobby players can leave before the next start; the host can remove players, and new players can join while the rematch lobby remains open.
 - The full visual game mat now displays the actual playable hand and phase inputs on the felt surface; a compact checkmark beside the cards submits the selected play, and tapping the selected card again clears it.
-- Added an adjustable hand-card-size slider below the board, with card dimensions scaled against the board size and responsive defaults for desktop and mobile.
+- Added an adjustable hand-card-size slider alongside the other display controls, with card dimensions scaled against board/panel size and responsive defaults for desktop and mobile.
 - Interactive cards now retain a playing-card face and aspect ratio instead of stretching into wide buttons; illegal cards remain visible but disabled/greyed out.
 - Added a game-mat text-size slider and horizontal board scrolling for larger player counts; reduced the hand heading size and styled phase/status alerts and inputs with theme-aware foreground/background colors.
+- Made the Compact/Wide device-layout override visible outside the collapsed settings panel so tablets using desktop-mode user agents can still select the touch layout.
+- Kept the private hand/action panel sticky and independently scrollable on touch layouts, including tablets in landscape, with safe-area padding and scroll anchoring.
+- Compact 7+ player seats into a keyboard-scrollable clockwise roster; all names, scores, bids, tricks, remaining-card counts, current plays and applicable markers remain available.
+- Keep gameplay state changes inside the live-room fragment and use stable widget keys so selecting cards and submitting bids/plays does not rerun the whole page or routinely jump to the document top.
 
 ### Fixed
 - Refresh local Pygame room inactivity timestamps alongside per-card/per-trick recovery checkpoints so an active local game is not treated as abandoned.
