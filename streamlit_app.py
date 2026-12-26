@@ -521,14 +521,14 @@ def render_room(code: str, name: str):
     display.render_options()
     if state["status"] == "complete":
         st.success("Game complete!")
-        if is_host:
-            display.render_fixes(code, name, state, players, store)
         ordered = sorted(state["scores"].items(), key=lambda item: item[1], reverse=True)
         unique_scores = sorted(set(state["scores"].values()), reverse=True)
         ranks = {score: index + 1 for index, score in enumerate(unique_scores)}
-        with st.expander("Final ranking", expanded=True):
-            st.table([{"Rank": ranks[sc], "Player": pl, "Score": sc} for pl, sc in ordered])
-        display.render_scores(state, players)
+        st.table([{"Rank": ranks[sc], "Player": pl, "Score": sc} for pl, sc in ordered])
+        if is_host:
+            display.render_fixes(code, name, state, players, store)
+        with st.expander("Round by round scores", expanded=False):
+            display.render_scores(state, players)
         display.render_last_trick(state)
         if is_host:
             if not state.get("history_saved"):
