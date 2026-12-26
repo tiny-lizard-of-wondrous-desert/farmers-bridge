@@ -1,0 +1,7 @@
+# One fixed high-contrast theme, so no widget needs its own colour CSS.
+[theme]
+base = "dark"
+primaryColor = "#1f7a4d"
+backgroundColor = "#10261d"
+secondaryBackgroundColor = "#1c3a2d"
+textColor = "#f4faf6"

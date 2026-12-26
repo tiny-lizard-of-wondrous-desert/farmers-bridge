@@ -6,11 +6,7 @@ A Python implementation of Farmer's Bridge with a shared game engine and three i
 
 ### Possible considerations (reviewed)
 
-Online players can choose among three layouts: **Visual game mat** (full-width board with the logged-in player's hand and controls directly below it), **Split screen: hand + game mat** (private hand beside the visual board), and **Split screen: hand + table** (private hand beside the original detailed player table). The visual mat places trump in the center, seats players clockwise around a felt-style square, shows each player's current score, bid/tricks and remaining-card backs, and places face-up cards near the player who played them. Opponents' private card faces are never rendered. The board size is adjustable with a width slider; split layouts also retain a hand/game-view width slider. The selected layout remains selected between rounds.
-
-The visual board is a presentation layer over the existing room state and does not change dealing, turn order, legal-play checks or scoring. It is most readable with two to eight players; the original Player table remains preferable for larger groups. On mobile, split layouts stack vertically and the player's hand remains visible. Reconnect now lists unfinished rooms, then asks the returning player to choose an existing username from that room and enter a PIN only when that player's PIN is enabled. Reconnecting as the original host restores host controls.
-
-A collapsed **All cards played this round** history now groups cards chronologically by trick, showing play order, leader and winner. This makes previously played cards easier to review without keeping a long list permanently open. The trade-off is an additional expander when players want to inspect prior tricks.
+The online table is one screen that fits phones and laptops: seats (Ⓓ = dealer), your hand, and your bid or play button. Bids and tricks are accepted automatically; the host can use **Fix bids / tricks**. Display code is in `display.py` and `streamlit_app.py`; rules and storage are in `cardgame/`.
 
 ## Project layout
 

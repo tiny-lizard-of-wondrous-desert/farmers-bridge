@@ -17,7 +17,7 @@ local = [
     "pygame-cards>=0.2.0",
 ]
 online = [
-    "streamlit>=1.40",
+    "streamlit>=1.50",
 ]
 
 [tool.uv]

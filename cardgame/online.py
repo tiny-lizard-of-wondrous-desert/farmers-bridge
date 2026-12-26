@@ -1,4 +1,6 @@
-"""SQLite-backed shared room state for the Streamlit online-play MVP.
+"""BACK END: rules, state and storage (no Streamlit here).
+
+SQLite-backed shared room state for the Streamlit online-play MVP.
 
 SQLite is the low-dependency state store; an optional private-file backup supports cloud recovery.
 """
@@ -21,6 +23,7 @@ from .engine import Game, RoundResult
 from .models import RANKS, Card, Player, Suit, legal_cards, trick_winner
 from .names import clean_player_name
 from .storage import CSVStore
+from .view import fix_window
 
 ROOM_LOBBY_TTL_SECONDS = 2 * 60 * 60
 ROOM_INACTIVE_TTL_SECONDS = 14 * 24 * 60 * 60
@@ -531,7 +534,7 @@ class OnlineRoomStore:
             }
         )
 
-    def start_game(self, code: str, host_name: str):
+    def start_game(self, code: str, host_name: str, dealer_index: int | None = None):
         """Start the room and deal its first round; only the host may do so."""
 
         def mutation(state):
@@ -548,6 +551,8 @@ class OnlineRoomStore:
                 raise ValueError("Too many players for the selected maximum hand size.")
             if state.get("game_mode") == "local_pygame":
                 raise ValueError("Use the local Pygame start flow for this lobby.")
+            if dealer_index is not None:
+                state["dealer_index"] = dealer_index % len(state["players"])
             state["round_sequence"] = list(range(state["start_round"], state["end_round"] + 1))
             down_start = state["end_round"] if state["double_max"] else state["end_round"] - 1
             state["round_sequence"] += list(range(down_start, state["start_round"] - 1, -1))
@@ -789,12 +794,15 @@ class OnlineRoomStore:
             state["round_results"].append(
                 {
                     "round": round_no,
+                    "dealer": state["players"][state["dealer_index"]]["name"],
                     "bids": dict(state["bids"]),
                     "tricks": dict(state["tricks"]),
                     "points": points,
                     "scores": dict(state["scores"]),
                 }
             )
+            if state.get("trick_history"):
+                state["last_trick"] = state["trick_history"][-1]
             state["round_index"] += 1
             state["dealer_index"] = (state["dealer_index"] + 1) % len(state["players"])
             if state["round_index"] >= len(state["round_sequence"]):
@@ -803,6 +811,53 @@ class OnlineRoomStore:
                 state.update({"status": "manual_bidding", "bids": {}, "tricks": {}})
             else:
                 self._deal(state)
+
+        return self._mutate(code, mutation)
+
+    def advance(self, code: str) -> None:
+        """Skip the review steps: accept valid bids/tricks as soon as all are in."""
+        state = self.load(code)
+        if not state:
+            return
+        step = {
+            "bids_review": self.confirm_bids,
+            "manual_bids_review": self.confirm_bids,
+            "round_review": self.finalize_round,
+            "manual_round_review": self.finalize_round,
+        }.get(state["status"])
+        if step:
+            try:
+                step(code, state["players"][0]["name"])
+            except ValueError:
+                pass  # another device advanced it first
+
+    def fix_round(
+        self, code: str, host_name: str, bids: dict | None = None, tricks: dict | None = None
+    ):
+        """Correct this round's bids, or the last round's tricks (see view.fix_window)."""
+
+        def mutation(state):
+            if state["players"][0]["name"] != host_name:
+                raise ValueError("Only the host can make corrections.")
+            kind = "bids" if bids is not None else "tricks"
+            if fix_window(state) != kind:
+                raise ValueError(f"It is too late to change those {kind}.")
+            names = [p["name"] for p in state["players"]]
+            index, dealer = state["round_index"], state["dealer_index"]
+            if kind == "tricks":
+                index, dealer = index - 1, (dealer - 1) % len(names)
+            game = Game([Player(n) for n in names], state["round_sequence"], dealer, index)
+            if kind == "bids":
+                game.validate_bids(bids)
+                state["bids"] = dict(bids)
+                return
+            game.validate_tricks(tricks)
+            result = state["round_results"][-1]
+            for n in names:
+                player = Player(n, score=result["scores"][n] - result["points"][n])
+                result["points"][n] = player.score_round(result["bids"][n], tricks[n], result["round"])
+                result["scores"][n] = state["scores"][n] = player.score
+            result["tricks"] = dict(tricks)
 
         return self._mutate(code, mutation)
 

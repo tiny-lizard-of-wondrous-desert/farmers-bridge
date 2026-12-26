@@ -20,8 +20,8 @@ from cardgame.ui_layout import (
     player_seat_position,
     resolve_compact_layout,
     scaled_font_px,
-    visual_board_font_sizes,
     use_compact_player_seats,
+    visual_board_font_sizes,
 )
 
 
@@ -163,16 +163,16 @@ def test_game_mat_text_css_uses_concrete_scaled_pixel_values() -> None:
     assert "height_vh" not in source
 
 
-def test_mobile_hand_layout_uses_a_wrapping_fan_instead_of_vertical_columns() -> None:
-    """Hand buttons retain a horizontal, overlapping flex fan that wraps on narrow screens."""
+def test_mobile_hand_layout_uses_one_horizontal_fan_row() -> None:
+    """Native card buttons stay horizontal and scroll sideways on narrow screens."""
     source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
     source = source_path.read_text(encoding="utf-8")
-    assert "flex-flow:row wrap" in source
-    assert "stVerticalBlock" in source
+    assert "[data-testid='stVerticalBlock']" in source
+    assert "flex-direction:row !important" in source
     assert "flex:0 0 {advance_px}px" in source
-    assert "margin:0 -{overlap_px}px" not in source
-    assert "min(card_width_px, 84)" not in source
-    assert "min(150, int(card_width_px))" in source
+    assert "overflow-x:auto !important" in source
+    assert "overflow-y:visible !important" in source
+    assert "use_container_width=False" in source
     assert "st.columns(ratios" not in source
 
 
@@ -326,12 +326,12 @@ def test_interactive_hand_uses_wrapping_grid_and_preserves_illegal_card_disable(
     )
 
     assert result == (None, False, False)
-    assert "flex-flow:row wrap" in captured.styles
+    assert "[data-testid='stVerticalBlock']" in captured.styles
+    assert "flex-direction:row !important" in captured.styles
     assert f"flex:0 0 {card_fan_advance_px(72)}px" in captured.styles
-    assert "margin:0 !important" in captured.styles
-    assert "margin:0 -" not in captured.styles
+    assert "overflow-x:auto !important" in captured.styles
     assert "z-index:1000 !important" in captured.styles
-    assert "translateY(-9px) scale(1.035)" in captured.styles
+    assert "translateY(-7px)" in captured.styles
     assert len(captured.buttons) == 4  # three cards and the compact confirm control
     card_buttons = captured.buttons[:3]
     assert [kwargs["disabled"] for _label, kwargs in card_buttons] == [False, True, False]
@@ -371,17 +371,17 @@ def test_card_fan_keeps_a_distinct_clickable_area(card_width: int) -> None:
 
 
 def test_hand_fan_advances_cards_without_negative_flex_margins() -> None:
-    """The layout uses flex slots for the overlap, not a negative margin that collapses rows."""
+    """The horizontal hand uses fixed flex slots and no collapsing negative margins."""
     source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
     source = source_path.read_text(encoding="utf-8")
     fan_style = source[
-        source.index("fan_row_key =") : source.index("# Each button retains a full card face")
+        source.index("fan_row_key =") : source.index("if compact:", source.index("fan_row_key ="))
     ]
     assert "flex:0 0 {advance_px}px" in fan_style
     assert "width:{advance_px}px" in fan_style
-    assert "margin:0 !important" in fan_style
-    assert "padding:8px {overlap_px + 4}px" in fan_style
-    assert "z-index:1000 !important" in fan_style
+    assert "margin-right:-" not in fan_style
+    assert "overflow-x:auto !important" in fan_style
+    assert "1000 if selected else card_index + 1" in fan_style
 
 
 def test_tablet_detection_can_be_overridden_even_for_desktop_ipad_user_agents() -> None:
@@ -492,37 +492,29 @@ def test_compact_player_seats_preserve_all_player_information() -> None:
     markup = captured.markup
     assert "fb-board-seats-compact" in markup
     assert 'tabindex="0" role="group"' in markup
-    assert "scroll this area to see everyone" in markup
+    assert "Players are shown in clockwise order." in markup
     for player in players:
         assert player in markup
     for score in range(0, 80, 10):
         assert f"Score {score}" in markup
     assert "Bid" in markup and "Tricks" in markup
     assert "LEAD" in markup and "TURN" in markup and "WILL WIN" in markup
-    assert "Hand · ×2" in markup
+    assert "Your cards · ×2" in markup
     assert 'aria-label="2 cards remaining"' in markup
     assert "#1" in markup and "J♥" in markup and "A♠" in markup
     # The viewer's hand faces must not be embedded in the public HTML; only its count is.
     assert "7♠" not in markup and "9♣" not in markup
 
 
-def test_touch_hand_actions_remain_sticky_and_scroll_independently() -> None:
-    """The mobile board keeps the current hand/actions reachable without clipping controls."""
+def test_nested_vertical_scrolling_is_removed_from_game_panels() -> None:
+    """The document owns vertical scrolling; board/table content does not trap touch scroll."""
     source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
     source = source_path.read_text(encoding="utf-8")
-    assert "position:sticky !important" in source
-    assert "max-height:min(46svh, 390px)" in source
-    assert "overflow-y:auto !important; overflow-x:clip" in source
-    assert "env(safe-area-inset-bottom)" in source
-    assert "overflow-anchor:auto !important" in source
-    assert (
-        "@media (min-width:769px)"
-        not in source[
-            source.index("def render_room_hand_panel") : source.index(
-                "def render_room_visual_panel"
-            )
-        ]
-    )
+    assert "overflow-y:auto !important; overflow-x:clip" not in source
+    assert "max-height:min(46svh, 390px)" not in source
+    assert "position:sticky !important" not in source
+    assert "scrolling=False" in source
+    assert "overflow-y:visible !important" in source
 
 
 def test_tablet_layout_override_is_visible_without_opening_display_settings() -> None:
@@ -543,6 +535,8 @@ def test_card_selection_and_room_mutations_use_fragment_scoped_reruns() -> None:
     assert 'st.rerun(scope="fragment")' in source
     assert '@st.fragment(run_every="3s")' in source
     assert "rerun_live_room_fragment()" in source
+    assert "if card_was_clicked:" in source
+    assert "max_cards_per_row=13 if sticky_actions else min(max_cards_per_row, 8)" in source
 
 
 def test_previous_trick_history_is_already_available_and_kept_collapsed() -> None:
@@ -618,3 +612,32 @@ def test_native_hand_card_button_returns_the_selected_card() -> None:
     assert confirmed is False
     assert len(captured.buttons) == 14  # thirteen cards and one compact confirmation button
     assert all("\n" in label for label, _kwargs in captured.buttons[:13])
+
+
+def test_mobile_css_switches_to_compact_player_markup_even_if_ua_is_desktop() -> None:
+    """A narrow viewport shows compact seats even if the device reports a desktop UA."""
+    source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+    source = source_path.read_text(encoding="utf-8")
+    assert 'class="fb-board-layout-radial"' in source
+    assert 'class="fb-board-layout-compact"' in source
+    assert ".fb-board-layout-radial {{ display:none !important; }}" in source
+    assert ".fb-board-layout-compact {{ display:flex !important; padding:8px; gap:7px; }}" in source
+
+
+def test_primary_game_mat_buttons_have_high_contrast_text() -> None:
+    """Submit and review actions use a dark-green background with white text."""
+    source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+    source = source_path.read_text(encoding="utf-8")
+    assert "background:#155b3d !important; color:#fff !important;" in source
+    assert 'button[kind="primary"] *' in source
+    assert "background:#f4e7bd !important; color:#2b2415 !important;" not in source
+
+
+def test_local_score_entry_can_choose_and_records_starting_dealer() -> None:
+    """The shared physical-card lobby chooses a dealer and displays the dealer per round."""
+    source_path = Path(__file__).resolve().parents[1] / "streamlit_app.py"
+    source = source_path.read_text(encoding="utf-8")
+    assert '"Starting dealer"' in source
+    assert 'dealer_index=(starting_dealer_index if game_mode == "local_scores" else None)' in source
+    assert '"Dealer": "DEALER" if player == current_dealer else ""' in source
+    assert "Dealer: {html.escape(dealer_name)}" in source

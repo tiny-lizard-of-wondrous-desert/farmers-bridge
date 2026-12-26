@@ -119,10 +119,14 @@ def board_minimum_height_px(
     if player_count < 1:
         return 420
     if compact_seats:
-        # Large groups use a scrollable seat roster inside a fixed-height board.
-        # This keeps the mobile board from growing by a full row for every player.
-        extra_text = max(0, normalize_board_text_scale(text_scale_pct) - 100) * 1.2
-        return min(620, max(440, int(round(460 + extra_text))))
+        # Compact layouts place opponents in two columns, the trump panel between
+        # them and the viewer seat, and the viewer seat at the bottom. Keep all seats
+        # in normal document flow (not an inner scroller) so mobile has one vertical
+        # scroll surface. Add one seat-row height per extra opponent row.
+        opponent_rows = max(1, math.ceil((player_count - 1) / 2))
+        extra_text = max(0, normalize_board_text_scale(text_scale_pct) - 100) * 1.4
+        required = 38 + opponent_rows * 82 + 108 + 96 + extra_text
+        return min(1200, max(380, int(round(required))))
     extra_players = max(0, player_count - 6) * 55
     extra_text = max(0, normalize_board_text_scale(text_scale_pct) - 100) * 1.8
     return min(1100, max(380, int(round(380 + extra_players + extra_text))))
@@ -140,11 +144,11 @@ def board_minimum_width_px(player_count: int, *, compact_seats: bool = False) ->
 def use_compact_player_seats(player_count: int, compact_layout: bool = False) -> bool:
     """Use a compact seat roster for crowded games and smaller touch layouts.
 
-    Seven or more players always use the roster. On phones/tablets, five or six
-    players also use it because a circular arrangement cannot preserve comfortable
-    seat spacing inside a narrow viewport.
+    Seven or more players always use the roster. Every phone/tablet layout uses the
+    compact two-column opponent grid and a dedicated viewer seat at the bottom; this
+    prevents the radial seats from colliding with the trump panel on narrow screens.
     """
-    return player_count >= 7 or (compact_layout and player_count >= 5)
+    return compact_layout or player_count >= 7
 
 
 def detect_compact_client(user_agent: str) -> bool:

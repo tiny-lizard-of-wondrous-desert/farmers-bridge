@@ -8,4 +8,4 @@ uv>=0.13.10
 pre-commit>=3.5
 pygame>=2.6.1
 pygame-cards>=0.2.0
-streamlit>=1.40
+streamlit>=1.50
