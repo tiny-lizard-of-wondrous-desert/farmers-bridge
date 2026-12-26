@@ -16,8 +16,16 @@ RANKS = {11: "J", 12: "Q", 13: "K", 14: "A"}
 # ---------- styles ----------
 CSS = """<style>
 .block-container{padding:3rem .6rem 1rem;max-width:900px}
-.fb-seats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:5px}
-.fb-seat{border:2px solid;border-radius:10px;padding:4px;text-align:center;font-size:.85rem;
+.fb-mat{container-type:inline-size;margin-bottom:8px}
+.fb-seats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.5cqw;padding:2cqw;
+ border:5px solid #8b6c46;border-radius:28px;color:#fff;
+ background:radial-gradient(circle,#2c7653,#1b5a3e 55%,#103c2b)}
+.fb-seat,.fb-centre{align-self:center;font-size:clamp(.55rem,3.4cqw,.9rem)}
+.fb-centre{display:flex;flex-direction:column;align-items:center;text-align:center}
+.fb-centre .fb-card{width:3.4em;height:4.6em;font-size:1.35em}
+.fb-back{display:inline-block;width:.8em;height:1.1em;vertical-align:middle;border:1px solid #fff;
+ border-radius:2px;background:repeating-linear-gradient(45deg,#164d7d 0 2px,#fff 2px 3px)}
+.fb-seat{min-width:0;border:2px solid;border-radius:10px;padding:4px;text-align:center;
  line-height:1.35;background:#092c21;overflow-wrap:anywhere}
 .fb-turn{background:#f4e7bd;color:#211a08}
 .fb-card{display:inline-flex;flex-direction:column;justify-content:center;align-items:center;
@@ -135,8 +143,22 @@ def render_scores(state, players):
 
 
 # ---------- online table ----------
-def render_mat(state, players):
-    """Round banner, trump and one seat per player."""
+def seat_slots(count):
+    """(row, column) for each seat, clockwise from the viewer at bottom centre."""
+    rows = max(3, count // 2)  # edge of a 3-column grid holds 2 * rows + 2 seats
+    slots = (
+        [(rows, 2), (rows, 1)]
+        + [(r, 1) for r in range(rows - 1, 0, -1)]
+        + [(1, 2)]
+        + [(r, 3) for r in range(1, rows + 1)]
+    )
+    spread = {2: [0, 4], 3: [0, 3, 5], 4: [0, 2, 4, 6], 5: [0, 2, 3, 5, 6],
+              6: [0, 1, 3, 4, 5, 7], 7: [0, 1, 2, 3, 5, 6, 7]}
+    return [slots[n] for n in spread.get(count, range(count))], rows
+
+
+def render_mat(state, players, me):
+    """Felt table: players around the edge, face-up trump in the middle."""
     active = (
         state["bid_order"][state["bid_turn"]] if state["status"] == "bidding" else state["current_turn"]
     )
@@ -144,22 +166,27 @@ def render_mat(state, players):
     shown = plays or (history[-1]["plays"] if history else [])
     by_player = {p["player_index"]: p for p in shown}
     winning = view.current_winner(state)
+    slots, rows = seat_slots(len(players))
+    middle = "2" if rows == 3 else f"2 / {rows}"
     seats = (
-        f'<div style="grid-column:1/-1;text-align:center"><b>{view.round_label(state)}</b>'
-        f" &nbsp; Trump {card_html(*state['trump_card'])}</div>"
+        f'<div class="fb-centre" style="grid-area:{middle} / 2">'
+        f"<b>{view.round_label(state)}</b>{card_html(*state['trump_card'])}<span>Trump</span></div>"
     )
-    for i, p in enumerate(players):
-        play = by_player.get(i)
+    for offset, (row, column) in enumerate(slots):
+        i = (me + offset) % len(players)
+        p, play = players[i], by_player.get(i)
+        held = len(state["hands"].get(str(i), []))
         seats += (
-            f'<div class="fb-seat{" fb-turn" if i == active else ""}" '
-            f'style="border-color:{player_color_hex(state["players"][i].get("color"))}">'
+            f'<div class="fb-seat{" fb-turn" if i == active else ""}" style="grid-area:{row} / {column};'
+            f'border-color:{player_color_hex(state["players"][i].get("color"))}">'
             f"<b>{html.escape(p)}</b>{' Ⓓ' if i == state['dealer_index'] else ''}<br>"
             f"Score {state['scores'].get(p, 0)}<br>"
             f"Bid {state['bids'].get(p, '–')} · Won {state['tricks'].get(p, 0)}<br>"
+            f'<span class="fb-back"></span> ×{held}<br>'
             f"{card_html(play['suit'], play['rank']) if play else ''}"
             f"{'<br>winning' if i == winning else ''}</div>"
         )
-    st.markdown(f'<div class="fb-seats">{seats}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="fb-mat"><div class="fb-seats">{seats}</div></div>', unsafe_allow_html=True)
     if history and not plays:
         st.caption(f"Cards shown are the last trick, won by {history[-1]['winner']}.")
     last = state.get("last_trick")
@@ -208,9 +235,9 @@ def render_table(code, name, state, players, store):
         with hand_side:
             render_actions(code, name, state, players, store)
         with mat_side:
-            render_mat(state, players)
+            render_mat(state, players, players.index(name))
     else:
-        render_mat(state, players)
+        render_mat(state, players, players.index(name))
         render_actions(code, name, state, players, store)
     with st.expander("Scores and played tricks"):
         render_scores(state, players)
