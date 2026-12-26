@@ -23,7 +23,7 @@ from .engine import Game, RoundResult
 from .models import RANKS, Card, Player, Suit, legal_cards, trick_winner
 from .names import clean_player_name
 from .storage import CSVStore
-from .view import fix_window
+from .view import ROUND_PAUSE_SECONDS, TRICK_PAUSE_SECONDS, fix_window
 
 ROOM_LOBBY_TTL_SECONDS = 2 * 60 * 60
 ROOM_INACTIVE_TTL_SECONDS = 14 * 24 * 60 * 60
@@ -732,6 +732,14 @@ class OnlineRoomStore:
                 )
                 state["trick_plays"] = []
                 state["leader_index"] = winner
+                round_end = all(not cards for cards in state["hands"].values())
+                state["pause"] = {
+                    "id": uuid4().hex,
+                    "at": time.time(),
+                    "seconds": ROUND_PAUSE_SECONDS if round_end else TRICK_PAUSE_SECONDS,
+                    "round_end": round_end,
+                    "trick": state["trick_history"][-1],
+                }
                 if all(not cards for cards in state["hands"].values()):
                     state["status"] = "round_review"
                 else:

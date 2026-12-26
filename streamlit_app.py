@@ -518,15 +518,18 @@ def render_room(code: str, name: str):
             st.caption("No active recovery checkpoint remains. The game may have completed.")
         return
 
+    display.render_options()
     if state["status"] == "complete":
         st.success("Game complete!")
         if is_host:
             display.render_fixes(code, name, state, players, store)
-        display.render_scores(state, players)
         ordered = sorted(state["scores"].items(), key=lambda item: item[1], reverse=True)
         unique_scores = sorted(set(state["scores"].values()), reverse=True)
         ranks = {score: index + 1 for index, score in enumerate(unique_scores)}
-        st.table([{"Rank": ranks[sc], "Player": pl, "Score": sc} for pl, sc in ordered])
+        with st.expander("Final ranking", expanded=True):
+            st.table([{"Rank": ranks[sc], "Player": pl, "Score": sc} for pl, sc in ordered])
+        display.render_scores(state, players)
+        display.render_last_trick(state)
         if is_host:
             if not state.get("history_saved"):
                 save_col, discard_col = st.columns(2)
@@ -644,7 +647,12 @@ def render_room(code: str, name: str):
 @st.fragment(run_every="2s")
 def watch_room(code: str, seen: dict | None):
     """Redraw the page only when another device has changed the room."""
-    if store.load(code) != seen:
+    state = store.load(code)
+    showing = st.session_state.get("showing_pause")
+    expired = showing and state and not display.view.active_pause(state)
+    if expired:
+        st.session_state.pop("showing_pause")
+    if state != seen or expired:
         st.rerun()
 
 

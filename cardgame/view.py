@@ -1,6 +1,20 @@
 """BACK END: questions the screens ask about a room. Pure Python, no Streamlit."""
 
+import time
+
 from .models import Card, Suit, legal_cards, trick_winner
+
+# How long each device shows a finished trick (Continue skips it).
+TRICK_PAUSE_SECONDS = 10
+ROUND_PAUSE_SECONDS = 30
+
+
+def active_pause(state: dict, seen: str | None = None) -> dict | None:
+    """The finished trick still on show, unless it timed out or was skipped."""
+    pause = state.get("pause")
+    if not pause or pause["id"] == seen or time.time() >= pause["at"] + pause["seconds"]:
+        return None
+    return pause
 
 
 def round_label(state: dict) -> str:
