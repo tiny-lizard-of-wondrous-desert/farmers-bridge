@@ -18,7 +18,8 @@ CSS = """<style>
 .block-container{padding:3rem .6rem 1rem;max-width:900px}
 .fb-mat{container-type:inline-size;margin-bottom:8px}
 .fb-seats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.5cqw;padding:2cqw;
- border:5px solid #8b6c46;border-radius:28px;color:#fff;
+ color:#fff}
+.st-key-mat{border:5px solid #8b6c46;border-radius:28px;padding:10px;gap:.5rem;
  background:radial-gradient(circle,#2c7653,#1b5a3e 55%,#103c2b)}
 .fb-seat,.fb-centre{align-self:center;font-size:clamp(.55rem,3.4cqw,.9rem)}
 .fb-centre{display:flex;flex-direction:column;align-items:center;text-align:center}
@@ -59,12 +60,13 @@ def render_hand(code, name, state, index, store):
     if not hand:
         return
     if state["status"] != "playing" or state["current_turn"] != index:
-        st.markdown("".join(card_html(c.suit.value, c.rank) for c in hand), unsafe_allow_html=True)
+        cards = "".join(card_html(c.suit.value, c.rank) for c in hand)
+        st.markdown(f'<div style="text-align:center">{cards}</div>', unsafe_allow_html=True)
         return
     allowed = view.playable(state, hand)
     key = f"pick_{code}_{state['round_index']}_{index}"
     picked = st.session_state.get(key)
-    with st.container(horizontal=True, gap="small"):
+    with st.container(horizontal=True, horizontal_alignment="center", gap="small"):
         for c in hand:
             value = (c.suit.value, c.rank)
             st.button(
@@ -92,13 +94,15 @@ def render_hand(code, name, state, index, store):
 
 
 # ---------- shared number entry (bids, tricks and fixes all use this) ----------
+def number_box(label, round_no, key, value=0) -> int:
+    return int(st.number_input(label, 0, round_no, int(value), key=key, width=140))
+
+
 def number_entry(players, round_no, key, values=None):
     """Small +/- boxes in a wrapping row, one per player."""
     with st.container(horizontal=True, gap="small"):
         return {
-            p: int(st.number_input(
-                p, 0, round_no, int((values or {}).get(p, 0)), key=f"{key}_{p}", width=140
-            ))
+            p: number_box(p, round_no, f"{key}_{p}", (values or {}).get(p, 0))
             for p in players
         }
 
@@ -213,12 +217,14 @@ def render_actions(code, name, state, players, store):
     if state["status"] != "bidding" or state["bid_order"][state["bid_turn"]] != me:
         return
     round_no = state["round_sequence"][state["round_index"]]
-    st.caption(view.round_label(state))
-    bid = number_entry([name], round_no, f"bid_{code}_{state['round_index']}")[name]
     forbidden = view.forbidden_bid(state, me)
+    with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="bottom"):
+        label = f"Your bid ({round_no} card{'s' if round_no != 1 else ''})"
+        bid = number_box(label, round_no, f"bid_{code}_{state['round_index']}_{name}")
+        sent = st.button("Submit bid", type="primary", disabled=bid == forbidden)
     if forbidden is not None:
         st.caption(f"As dealer you can't bid {forbidden}.")
-    if st.button("Submit bid", type="primary", disabled=bid == forbidden):
+    if sent:
         try:
             store.submit_bid(code, name, bid)
             st.rerun()
@@ -229,16 +235,17 @@ def render_actions(code, name, state, players, store):
 def render_table(code, name, state, players, store):
     layout = st.radio("Layout", ["Single screen", "Split screen"], horizontal=True,
                       key="layout", label_visibility="collapsed")
-    if layout == "Split screen":
-        with st.container(key="split"):
-            hand_side, mat_side = st.columns(2)
-        with hand_side:
-            render_actions(code, name, state, players, store)
-        with mat_side:
+    with st.container(key="mat"):
+        if layout == "Split screen":
+            with st.container(key="split"):
+                hand_side, mat_side = st.columns(2, vertical_alignment="center")
+            with hand_side:
+                render_actions(code, name, state, players, store)
+            with mat_side:
+                render_mat(state, players, players.index(name))
+        else:
             render_mat(state, players, players.index(name))
-    else:
-        render_mat(state, players, players.index(name))
-        render_actions(code, name, state, players, store)
+            render_actions(code, name, state, players, store)
     with st.expander("Scores and played tricks"):
         render_scores(state, players)
         for n, trick in enumerate(state["trick_history"], 1):
